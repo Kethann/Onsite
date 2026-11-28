@@ -15,9 +15,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
@@ -25,12 +27,14 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -59,6 +63,7 @@ fun TrackingStatusScreen(vm: WorkerViewModel, onSupervisorAccess: () -> Unit) {
     val prefs = AppGraph.prefs
     val site by vm.site.collectAsState()
     var tick by remember { mutableIntStateOf(0) }
+    var showSignOut by remember { mutableStateOf(false) }
     val loc = remember { LocationProvider(context) }
 
     LifecycleResumeEffect(Unit) {
@@ -71,6 +76,7 @@ fun TrackingStatusScreen(vm: WorkerViewModel, onSupervisorAccess: () -> Unit) {
     val locationOff = remember(tick) { !loc.isLocationEnabled() }
     val permMissing = remember(tick) { !loc.hasForegroundPermission() || !loc.hasBackgroundPermission() }
 
+    Box(Modifier.fillMaxSize()) {
     Column(
         Modifier.fillMaxSize().padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -137,4 +143,20 @@ fun TrackingStatusScreen(vm: WorkerViewModel, onSupervisorAccess: () -> Unit) {
             }
         }
     }
+
+    // Visible exit for supervisors only: nothing happens without the PIN.
+    TextButton(
+        onClick = { showSignOut = true },
+        modifier = Modifier.align(Alignment.TopStart).padding(8.dp).heightIn(min = MinTouch),
+    ) {
+        Icon(Icons.AutoMirrored.Filled.Logout, null, Modifier.size(20.dp))
+        Spacer(Modifier.size(8.dp))
+        Text("Sign out")
+    }
+    }
+
+    if (showSignOut) {
+        SupervisorSignOutDialog(vm, onDismiss = { showSignOut = false }, onSignedOut = { showSignOut = false })
+    }
 }
+

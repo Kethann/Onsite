@@ -179,3 +179,42 @@ fun AdminUnlockScreen(vm: WorkerViewModel, onClose: () -> Unit, onReset: () -> U
         )
     }
 }
+
+/**
+ * Worker "Sign out": nothing happens until the supervisor PIN is entered.
+ * Reuses the same attempt limit / lockout as the admin screen, then runs the
+ * full unlink-and-reset and returns the phone to the first screen.
+ */
+@Composable
+fun SupervisorSignOutDialog(vm: WorkerViewModel, onDismiss: () -> Unit, onSignedOut: () -> Unit) {
+    var pin by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Supervisor sign out") },
+        text = {
+            Column {
+                Text("Enter the supervisor PIN to sign this phone out. Tracking will stop and this phone will be unlinked.")
+                Spacer(Modifier.height(12.dp))
+                PinField(pin, { pin = it; message = null }, "Supervisor PIN")
+                message?.let { Spacer(Modifier.height(8.dp)); Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = pin.length >= 4,
+                onClick = {
+                    when (val r = vm.checkPin(pin)) {
+                        SecurePrefs.PinResult.Ok -> vm.unpairAndReset(onSignedOut)
+                        is SecurePrefs.PinResult.Wrong -> message = "Wrong PIN. ${r.attemptsLeft} attempts left."
+                        is SecurePrefs.PinResult.LockedOut -> message = "Too many attempts. Try again after " +
+                            SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(r.untilMillis)) + "."
+                    }
+                    pin = ""
+                },
+            ) { Text("Sign out") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
