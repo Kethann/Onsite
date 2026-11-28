@@ -1,0 +1,164 @@
+package com.onsite.app.ui.owner
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.onsite.app.core.AppGraph
+import com.onsite.app.data.local.AlertEventEntity
+import com.onsite.app.data.local.AlertType
+import com.onsite.app.data.local.SiteEntity
+import com.onsite.app.data.local.WorkerEntity
+import com.onsite.app.data.remote.OwnerRepository
+import com.onsite.app.notifications.OwnerAlertService
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+class OwnerViewModel(app: Application) : AndroidViewModel(app) {
+    private val repo = AppGraph.ownerRepository
+    private val db = AppGraph.db
+    private val prefs = AppGraph.prefs
+
+    val sites: StateFlow<List<SiteEntity>> = db.siteDao().observeAll()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val workers: StateFlow<List<WorkerEntity>?> = db.workerDao().observeAll()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null) // null = still loading
+    val alerts: StateFlow<List<AlertEventEntity>?> = db.alertDao().observeFeed()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    val unreadCount: StateFlow<Int> = db.alertDao().observeUnreadCount()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+
+    private val offlineThreshold = MutableStateFlow(prefs.offlineThresholdMin)
+
+    /** Re-evaluates every 30 s so "x min ago" and offline status stay current without any reads. */
+    private val ticker = flow { while (true) { emit(System.currentTimeMillis()); delay(AUTO_REFRESH_MS) } }
+
+    val statuses: StateFlow<List<WorkerStatus>?> =
+        combine(workers, sites, ticker, offlineThreshold) { ws, ss, now, off ->
+            ws?.let { list ->
+                val byId = ss.associateBy { it.id }
+                WorkerStatusCalculator.sortForAttention(
+                    list.map { WorkerStatusCalculator.compute(it, it.siteId?.let(byId::get), now, off) }
+                )
+            }
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    private val _refreshing = MutableStateFlow(false)
+    val refreshing: StateFlow<Boolean> = _refreshing
+
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val messages: SharedFlow<String> = _messages
+
+    val isDemo get() = repo.isDemo
+    val email get() = repo.ownerEmail
+
+    init {
+        repo.startSync(viewModelScope)
+        viewModelScope.launch { repo.loadDeviceConfig().let { offlineThreshold.value = it.offlineThresholdMin } }
+        // Owner-side offline detection → one alert per offline episode (deterministic id).
+        viewModelScope.launch {
+            statuses.collect { list ->
+                list?.filter { it.offline && it.onShift && it.worker.lastUpdate != null }?.forEach { s ->
+                    val w = s.worker
+                    repo.raiseOwnerAlert(
+                        AlertEventEntity(
+                            id = "offline-${w.id}-${w.lastUpdate}",
+                            ownerId = w.ownerId, workerId = w.id, workerName = w.name, siteId = w.siteId,
+                            type = AlertType.DEVICE_OFFLINE, severity = AlertType.DEVICE_OFFLINE.severity,
+                            message = "${w.name}: ${s.reason}", createdAt = System.currentTimeMillis(),
+                            lat = w.lastLat, lng = w.lastLng,
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onCleared() {
+        repo.stopSync()
+        super.onCleared()
+    }
+
+    private fun launchAction(success: String? = null, block: suspend () -> Unit) = viewModelScope.launch {
+        try {
+            block()
+            success?.let { _messages.emit(it) }
+        } catch (e: Exception) {
+            _messages.emit(e.message ?: "Something went wrong")
+        }
+    }
+
+    fun refresh() = viewModelScope.launch {
+        _refreshing.value = true
+        try { repo.refresh() } catch (e: Exception) { _messages.emit("Couldn't refresh: ${e.message}") }
+        if (repo.isDemo) delay(600)
+        _refreshing.value = false
+    }
+
+    fun saveSite(site: SiteEntity, onSaved: () -> Unit) = launchAction("Site saved") { repo.saveSite(site); onSaved() }
+    fun deleteSite(id: String) = launchAction("Site deleted") { repo.deleteSite(id) }
+
+    fun addWorker(name: String, phone: String, siteId: String?, onCreated: (WorkerEntity) -> Unit) =
+        launchAction { onCreated(repo.addWorker(name, phone, siteId)) }
+
+    fun updateWorker(w: WorkerEntity, name: String, phone: String, siteId: String?) =
+        launchAction("Saved") { repo.updateWorker(w, name, phone, siteId) }
+
+    fun regenerateCode(w: WorkerEntity) = launchAction("New code issued — the old phone is unlinked") { repo.regeneratePairingCode(w) }
+    fun removeWorker(w: WorkerEntity, onDone: () -> Unit) = launchAction("${w.name} removed") { repo.removeWorker(w); onDone() }
+    fun markAllRead() = launchAction { repo.markAllAlertsRead() }
+
+    suspend fun loadConfig() = repo.loadDeviceConfig()
+    fun saveConfig(sms: String, offlineMin: Int) = launchAction("Settings saved") {
+        repo.saveDeviceConfig(OwnerRepository.DeviceConfig(sms.trim(), offlineMin))
+        offlineThreshold.value = offlineMin
+    }
+
+    fun signOut(onDone: () -> Unit) = launchAction {
+        repo.signOut()
+        prefs.role = null
+        OwnerAlertService.sync(AppGraph.appContext) // stops it
+        onDone()
+    }
+
+    private val _liveAlerts = MutableStateFlow(prefs.ownerLiveAlerts)
+    val liveAlerts: StateFlow<Boolean> = _liveAlerts
+
+    fun setLiveAlerts(on: Boolean) {
+        prefs.ownerLiveAlerts = on
+        _liveAlerts.value = on
+        OwnerAlertService.sync(AppGraph.appContext)
+    }
+
+    /** Local-only sample alert so the owner can check pop-ups and notification sound. */
+    fun sendTestAlert(delayMs: Long = 0) = viewModelScope.launch {
+        if (delayMs > 0) {
+            _messages.emit("Test alert in ${delayMs / 1000} s — you can leave the app to see the notification.")
+            delay(delayMs)
+        }
+        val w = statuses.value?.firstOrNull { it.worker.deviceUid != null }?.worker
+        val type = AlertType.BEYOND_LAYERS
+        val now = System.currentTimeMillis()
+        repo.raiseOwnerAlert(
+            AlertEventEntity(
+                id = "test-$now", ownerId = w?.ownerId.orEmpty(), workerId = w?.id,
+                workerName = w?.name ?: "Test worker", siteId = w?.siteId,
+                type = type, severity = type.severity,
+                message = "${w?.name ?: "Test worker"}: ${type.label} — test alert, no action needed",
+                createdAt = now, lat = w?.lastLat, lng = w?.lastLng,
+            ),
+            remote = false,
+        )
+    }
+
+    fun markRead(id: String) = launchAction { repo.markAlertRead(id) }
+
+    companion object { const val AUTO_REFRESH_MS = 30_000L }
+}

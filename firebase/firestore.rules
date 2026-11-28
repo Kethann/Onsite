@@ -1,0 +1,112 @@
+rules_version = '2';
+
+// OnSite — per-owner data isolation. No Cloud Functions: every write is a
+// client write, so these rules are the whole security boundary.
+//
+// Principals:
+//   owner   — email/password user; uid == ownerId; full access under owners/{uid}
+//   device  — anonymous user bound to exactly one worker by the pairing claim;
+//             may only append telemetry for that worker and read its config.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function isOwner(ownerId) { return signedIn() && request.auth.uid == ownerId; }
+
+    function devicePath(ownerId) {
+      return /databases/$(database)/documents/owners/$(ownerId)/devices/$(request.auth.uid);
+    }
+    function isPairedDevice(ownerId) { return signedIn() && exists(devicePath(ownerId)); }
+    function deviceWorkerId(ownerId) { return get(devicePath(ownerId)).data.workerId; }
+    function isDeviceOf(ownerId, workerId) {
+      return isPairedDevice(ownerId) && deviceWorkerId(ownerId) == workerId;
+    }
+
+    // ---------------- per-owner tree ----------------
+    match /owners/{ownerId} {
+      allow read, write: if isOwner(ownerId);
+
+      // Readable by the owner's paired devices (SMS number, offline threshold).
+      match /meta/{docId} {
+        allow read: if isOwner(ownerId) || isPairedDevice(ownerId);
+        allow write: if isOwner(ownerId);
+      }
+
+      match /sites/{siteId} {
+        allow read: if isOwner(ownerId) || isPairedDevice(ownerId);
+        allow write: if isOwner(ownerId)
+          && request.resource.data.name is string
+          && request.resource.data.type in ['CIRCLE', 'POLYGON'];
+      }
+
+      match /devices/{deviceUid} {
+        allow read: if isOwner(ownerId) || (signedIn() && request.auth.uid == deviceUid);
+        allow delete: if isOwner(ownerId);
+        // Created only in the same batch as a valid pairing claim on the worker doc.
+        allow create: if signedIn() && request.auth.uid == deviceUid
+          && getAfter(/databases/$(database)/documents/owners/$(ownerId)/workers/$(request.resource.data.workerId))
+               .data.deviceUid == request.auth.uid;
+        allow update: if false;
+      }
+
+      match /workers/{workerId} {
+        allow read: if isOwner(ownerId)
+          || (signedIn() && resource.data.deviceUid == request.auth.uid);
+        allow create, delete: if isOwner(ownerId);
+
+        allow update: if isOwner(ownerId)
+          // (a) Pairing claim: unclaimed worker, caller proves knowledge of the code.
+          || (signedIn()
+              && resource.data.deviceUid == null
+              && request.resource.data.deviceUid == request.auth.uid
+              && request.resource.data.claimCode == resource.data.pairingCode
+              && request.resource.data.diff(resource.data).affectedKeys()
+                   .hasOnly(['deviceUid', 'pairedAt', 'claimCode']))
+          // (b) Telemetry from the bound device: live-status fields only.
+          || (signedIn()
+              && resource.data.deviceUid == request.auth.uid
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                   'lastLat', 'lastLng', 'lastAccuracy', 'lastBattery', 'charging', 'lastStatus',
+                   'lastDistanceM', 'lastUpdate', 'gpsEnabled', 'intervalMin', 'appVersion']));
+
+        match /locations/{eventId} {
+          allow read: if isOwner(ownerId);
+          allow delete: if isOwner(ownerId);
+          // create + update so an idempotent retry (same UUID) is allowed.
+          allow create, update: if isDeviceOf(ownerId, workerId)
+            && request.resource.data.lat is number
+            && request.resource.data.lng is number
+            && request.resource.data.recordedAt is int;
+        }
+      }
+
+      match /alerts/{alertId} {
+        allow read, delete: if isOwner(ownerId);
+        allow create: if isOwner(ownerId)
+          || (isPairedDevice(ownerId) && request.resource.data.workerId == deviceWorkerId(ownerId));
+        allow update: if isOwner(ownerId)
+          // device retry of its own alert; can never touch "read"
+          || (isPairedDevice(ownerId)
+              && resource.data.workerId == deviceWorkerId(ownerId)
+              && request.resource.data.workerId == resource.data.workerId
+              && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['read']));
+      }
+    }
+
+    // ---------------- pairing codes ----------------
+    // get-only by exact code: they can't be listed or enumerated.
+    match /pairingCodes/{code} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create: if signedIn() && request.resource.data.ownerId == request.auth.uid;
+      allow update: if false;
+      allow delete: if signedIn() && resource.data.ownerId == request.auth.uid;
+    }
+
+    // ---------------- app config (update checker) ----------------
+    match /appConfig/{docId} {
+      allow read: if signedIn();
+      allow write: if false; // edit from the Firebase console
+    }
+  }
+}

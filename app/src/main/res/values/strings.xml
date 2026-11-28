@@ -1,0 +1,6 @@
+<resources>
+    <string name="app_name">OnSite</string>
+    <string name="device_admin_label">OnSite device protection</string>
+    <string name="device_admin_description">Prevents OnSite from being uninstalled during work shifts without the supervisor PIN.</string>
+    <string name="device_admin_disable_warning">Your supervisor will be notified that OnSite protection was turned off.</string>
+</resources>

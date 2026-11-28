@@ -1,0 +1,150 @@
+package com.onsite.app.ui.owner
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ZoomOutMap
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import com.onsite.app.data.local.SiteEntity
+import com.onsite.app.data.local.SiteType
+import com.onsite.app.geo.GeoPoint
+import com.onsite.app.geo.GeofenceMath
+import com.onsite.app.ui.common.StatusDot
+import com.onsite.app.ui.common.relativeTime
+import com.onsite.app.ui.map.CameraTarget
+import com.onsite.app.ui.map.L2_COLOR
+import com.onsite.app.ui.map.L3_COLOR
+import com.onsite.app.ui.map.MapPin
+import com.onsite.app.ui.map.MapSite
+import com.onsite.app.ui.map.OnSiteMap
+
+private val SITE_COLORS = listOf("#1B6B4E", "#3D6373", "#7A4E9E", "#B5651D", "#2D5DA8")
+
+fun SiteEntity.ring(): List<GeoPoint> = when (type) {
+    SiteType.CIRCLE -> GeofenceMath.circleToPolygon(GeoPoint(centerLat, centerLng), radiusM)
+    SiteType.POLYGON -> polygon
+}
+
+/** Site boundaries (L1) plus any outer L2 / L3 layers. */
+fun siteOverlays(sites: List<SiteEntity>) = sites.flatMapIndexed { i, s ->
+    listOfNotNull(
+        MapSite(s.id, s.ring(), SITE_COLORS[i % SITE_COLORS.size]),
+        s.layer2.takeIf { it.size >= 3 }?.let { MapSite("${s.id}#L2", it, L2_COLOR, layer = 2) },
+        s.layer3.takeIf { it.size >= 3 }?.let { MapSite("${s.id}#L3", it, L3_COLOR, layer = 3) },
+    )
+}
+
+@Composable
+fun MapScreen(vm: OwnerViewModel, focusWorkerId: String?) {
+    val statuses by vm.statuses.collectAsState()
+    val sites by vm.sites.collectAsState()
+    var selected by rememberSaveable(focusWorkerId) { mutableStateOf(focusWorkerId) }
+    var fitAll by remember { mutableIntStateOf(0) }
+
+    val located = statuses.orEmpty().filter { it.worker.lastLat != null && it.worker.lastLng != null }
+    val pins = located.map { MapPin(it.worker.id, GeoPoint(it.worker.lastLat!!, it.worker.lastLng!!), it.dot.hex()) }
+    val focus = located.firstOrNull { it.worker.id == focusWorkerId }
+
+    val camera = remember(focus?.worker?.id, fitAll, sites.size, pins.size) {
+        if (focus != null && fitAll == 0) CameraTarget(listOf(GeoPoint(focus.worker.lastLat!!, focus.worker.lastLng!!)), key = "w${focus.worker.id}")
+        else CameraTarget(sites.flatMap { it.ring() } + pins.map { it.point }, key = "all$fitAll${sites.size}${pins.size}")
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        OnSiteMap(
+            modifier = Modifier.fillMaxSize(),
+            sites = siteOverlays(sites),
+            pins = pins,
+            camera = camera,
+            onPinClick = { selected = it },
+            onMapClick = { selected = null },
+        )
+        SmallFloatingActionButton(
+            onClick = { fitAll++ },
+            modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
+        ) { Icon(Icons.Filled.ZoomOutMap, "Show everything") }
+
+        Card(
+            Modifier.align(Alignment.TopStart).padding(12.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)),
+        ) {
+            Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                listOf(Dot.GREEN to "On site", Dot.AMBER to "Near", Dot.RED to "Out/offline").forEach { (d, l) ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        StatusDot(d.color(), l, size = 10); Spacer(Modifier.width(4.dp))
+                        Text(l, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                if (sites.any { it.hasLayers }) {
+                    listOf(L2_COLOR to "L2", L3_COLOR to "L3").forEach { (c, l) ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(width = 14.dp, height = 3.dp).background(Color(android.graphics.Color.parseColor(c))))
+                            Spacer(Modifier.width(4.dp))
+                            Text(l, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
+        }
+
+        val sel = statuses.orEmpty().firstOrNull { it.worker.id == selected }
+        if (sel != null) {
+            Card(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(12.dp)) {
+                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    StatusDot(sel.dot.color(), sel.reason, size = 16)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(sel.worker.name, style = MaterialTheme.typography.titleMedium)
+                        Text("${sel.reason} · ${distanceLabel(sel.signedDistanceM)}", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            listOfNotNull(
+                                sel.site?.name,
+                                sel.worker.lastBattery?.let { "Battery $it%" },
+                                "Updated ${relativeTime(sel.worker.lastUpdate).lowercase()}",
+                                sel.worker.lastAccuracyM?.let { "±%.0f m".format(it) },
+                            ).joinToString(" · "),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    IconButton(onClick = { selected = null }) { Icon(Icons.Filled.Close, "Close") }
+                }
+            }
+        } else if (pins.isEmpty()) {
+            Card(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(12.dp)) {
+                Text(
+                    if (sites.isEmpty()) "No sites yet. Add one from the Sites (pin) button at the top."
+                    else "No worker locations yet. Pins appear after a paired phone sends its first update.",
+                    Modifier.padding(16.dp),
+                )
+            }
+        }
+    }
+}

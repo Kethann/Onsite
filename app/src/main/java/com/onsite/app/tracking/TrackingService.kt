@@ -1,0 +1,317 @@
+package com.onsite.app.tracking
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ServiceInfo
+import android.location.LocationManager
+import android.os.Build
+import android.os.PowerManager
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.LifecycleService
+import androidx.lifecycle.lifecycleScope
+import com.onsite.app.BuildConfig
+import com.onsite.app.core.AppGraph
+import com.onsite.app.core.DeviceStatus
+import com.onsite.app.core.L
+import com.onsite.app.core.Role
+import com.onsite.app.core.ShiftWindow
+import com.onsite.app.data.local.AlertType
+import com.onsite.app.data.local.LocationEventEntity
+import com.onsite.app.data.local.SiteEntity
+import com.onsite.app.data.local.ZoneStatus
+import com.onsite.app.geo.GeofenceMath
+import com.onsite.app.notifications.Notifications
+import com.onsite.app.sync.SyncScheduler
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.UUID
+
+/**
+ * Foreground "location" service that owns the sampling loop.
+ *
+ * Cadence: one balanced-accuracy fix every 10 min (20–30 min when battery
+ * < 20 % and not charging). The coroutine loop drives sampling while the CPU
+ * is awake; an AlarmManager heartbeat (setAndAllowWhileIdle) wakes us through
+ * Doze. Both paths go through [sampleIfDue], which is mutex-guarded and
+ * idempotent, so they never double-sample.
+ *
+ * WorkManager is deliberately NOT used for sampling (15-min floor); it only
+ * flushes the outbox.
+ */
+class TrackingService : LifecycleService() {
+
+    private val prefs get() = AppGraph.prefs
+    private val outbox get() = AppGraph.db.outboxDao()
+    private lateinit var locations: LocationProvider
+    private val sampleLock = Mutex()
+    private var loopJob: Job? = null
+
+    private val providerReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            // Location master switch toggled: check immediately, don't wait for the next tick.
+            lifecycleScope.launch { checkLocationToggle() }
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        locations = LocationProvider(this)
+        startInForeground()
+        ContextCompat.registerReceiver(
+            this, providerReceiver, IntentFilter(LocationManager.PROVIDERS_CHANGED_ACTION),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        _running.value = true
+        L.i("TrackingService created")
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        super.onStartCommand(intent, flags, startId)
+        startInForeground() // must be called promptly after startForegroundService()
+
+        if (prefs.role != Role.WORKER || !prefs.isPaired || prefs.unpairedRemotely) {
+            L.w("TrackingService: not a paired worker device, stopping")
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        when (intent?.action) {
+            ACTION_TICK -> lifecycleScope.launch { sampleIfDue(force = false) }
+            ACTION_SAMPLE_NOW -> lifecycleScope.launch { sampleIfDue(force = true) }
+        }
+        if (loopJob?.isActive != true) loopJob = lifecycleScope.launch { loop() }
+        HeartbeatScheduler.schedule(this, currentIntervalMs())
+        // START_STICKY: if the OS kills us for memory, it recreates the service.
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        runCatching { unregisterReceiver(providerReceiver) }
+        _running.value = false
+        L.w("TrackingService destroyed")
+        super.onDestroy()
+    }
+
+    override fun onTimeout(startId: Int) {
+        // Not applicable to the location FGS type, but required to be safe on API 35+.
+        stopSelf()
+    }
+
+    private fun startInForeground() {
+        val notification = Notifications.trackingNotification(this, statusText())
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
+        try {
+            ServiceCompat.startForeground(this, Notifications.TRACKING_ID, notification, type)
+        } catch (e: Exception) {
+            // e.g. SecurityException if location permission was revoked while we were down.
+            L.e("startForeground failed", e)
+            lifecycleScope.launch {
+                if (prefs.lastPermissionOk) {
+                    prefs.lastPermissionOk = false
+                    AlertManager.raise(this@TrackingService, AlertType.PERMISSION_REVOKED, "Tracking could not start")
+                }
+                stopSelf()
+            }
+        }
+    }
+
+    private fun statusText(): String = "OnSite is active."
+
+    private suspend fun loop() {
+        while (lifecycleScope.isActive) {
+            sampleIfDue(force = false)
+            val wait = (prefs.lastSampleAt + currentIntervalMs() - System.currentTimeMillis())
+                .coerceIn(30_000L, currentIntervalMs())
+            delay(wait)
+        }
+    }
+
+    fun currentIntervalMs(): Long = intervalMinutes(DeviceStatus.battery(this).percent, DeviceStatus.battery(this).charging) * 60_000L
+
+    internal suspend fun sampleIfDue(force: Boolean) = sampleLock.withLock {
+        val now = System.currentTimeMillis()
+        val due = prefs.lastSampleAt + currentIntervalMs() - DUE_TOLERANCE_MS
+        if (!force && now < due) return@withLock
+
+        val pm = getSystemService(PowerManager::class.java)
+        val wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "OnSite:sample").apply { acquire(90_000L) }
+        try {
+            sample(now)
+        } catch (e: Exception) {
+            L.e("sample failed", e)
+        } finally {
+            prefs.lastSampleAt = now
+            HeartbeatScheduler.schedule(this, currentIntervalMs())
+            if (wl.isHeld) wl.release()
+        }
+    }
+
+    private suspend fun sample(now: Long) {
+        val battery = DeviceStatus.battery(this)
+        checkPermission()
+        checkLocationToggle()
+        checkBattery(battery.percent, battery.charging)
+        checkConnectivity(now)
+
+        val site: SiteEntity? = prefs.siteId?.let { AppGraph.db.siteDao().get(it) }
+        val onShift = site == null || ShiftWindow.siteActive(site.shiftStartMin, site.shiftEndMin, now)
+        if (!onShift) {
+            // Outside shift hours we record nothing (matches the consent notice).
+            prefs.lastZoneStatus = null
+            prefs.lastLayer = 0
+            return
+        }
+        if (!locations.hasForegroundPermission() || !locations.isLocationEnabled()) return
+
+        val fix = locations.currentFix() ?: run { L.w("No fix this cycle"); return }
+        val eval = site?.evaluate(fix.lat, fix.lng)
+        val zone = eval?.status?.toZone() ?: ZoneStatus.UNKNOWN
+
+        outbox.enqueueLocation(
+            LocationEventEntity(
+                id = UUID.randomUUID().toString(),
+                ownerId = prefs.ownerId ?: return,
+                workerId = prefs.workerId ?: return,
+                siteId = site?.id,
+                lat = fix.lat, lng = fix.lng, accuracyM = fix.accuracyM, provider = fix.provider,
+                battery = battery.percent, charging = battery.charging,
+                zoneStatus = zone, distanceToBoundaryM = eval?.distanceToBoundaryM,
+                recordedAt = now,
+            )
+        )
+        val layer = site?.layerOf(fix.lat, fix.lng)
+        if (layer != null) handleLayerTransition(layer, eval, fix) else handleZoneTransition(zone, eval, fix)
+        SyncScheduler.requestImmediate(this)
+    }
+
+    /**
+     * Sites with L2/L3 layers: one alert per layer change. Moving outwards into L2/L3
+     * warns, going beyond the outermost layer is critical (SMS-eligible), and coming
+     * back into L1 reports a return. Moving inwards between outer layers is silent.
+     */
+    private suspend fun handleLayerTransition(layer: Int, eval: GeofenceMath.Evaluation?, fix: Fix) {
+        val previous = prefs.lastLayer
+        prefs.lastLayer = layer
+        prefs.lastZoneStatus = eval?.status?.toZone()?.name
+        if (previous == 0 || previous == layer) return
+        val dist = eval?.distanceToBoundaryM?.let { "%.0f m from site".format(it) }
+        val type = when {
+            layer == 1 -> AlertType.ZONE_ENTER
+            layer < previous -> return
+            layer == 2 -> AlertType.LAYER_2
+            layer == 3 -> AlertType.LAYER_3
+            else -> AlertType.BEYOND_LAYERS
+        }
+        AlertManager.raise(this, type, if (layer == 1) null else dist, fix.lat, fix.lng)
+    }
+
+    private suspend fun handleZoneTransition(zone: ZoneStatus, eval: GeofenceMath.Evaluation?, fix: Fix) {
+        val previous = prefs.lastZoneStatus?.let { runCatching { ZoneStatus.valueOf(it) }.getOrNull() }
+        prefs.lastZoneStatus = zone.name
+        if (zone == ZoneStatus.UNKNOWN || previous == null || previous == ZoneStatus.UNKNOWN) return
+        val dist = eval?.distanceToBoundaryM?.let { "%.0f m from site".format(it) }
+        if (zone == ZoneStatus.OUTSIDE && previous != ZoneStatus.OUTSIDE) {
+            AlertManager.raise(this, AlertType.ZONE_EXIT, dist, fix.lat, fix.lng)
+        } else if (zone == ZoneStatus.INSIDE && previous == ZoneStatus.OUTSIDE) {
+            AlertManager.raise(this, AlertType.ZONE_ENTER, null, fix.lat, fix.lng)
+        }
+    }
+
+    private suspend fun checkPermission() {
+        val ok = locations.hasForegroundPermission() && locations.hasBackgroundPermission()
+        if (ok == prefs.lastPermissionOk) return
+        prefs.lastPermissionOk = ok
+        if (!ok) AlertManager.raise(this, AlertType.PERMISSION_REVOKED, "Location access is no longer 'Allow all the time'")
+    }
+
+    private suspend fun checkLocationToggle() {
+        val enabled = locations.isLocationEnabled()
+        if (enabled == prefs.lastLocationEnabled) return
+        prefs.lastLocationEnabled = enabled
+        AlertManager.raise(this, if (enabled) AlertType.GPS_ENABLED else AlertType.GPS_DISABLED)
+    }
+
+    private suspend fun checkBattery(percent: Int, charging: Boolean) {
+        if (charging || percent > BATTERY_LOW) { prefs.batteryAlertLevel = 100; return }
+        val threshold = if (percent <= BATTERY_CRITICAL) BATTERY_CRITICAL else BATTERY_LOW
+        if (threshold < prefs.batteryAlertLevel) {
+            prefs.batteryAlertLevel = threshold
+            AlertManager.raise(
+                this,
+                if (threshold == BATTERY_CRITICAL) AlertType.BATTERY_CRITICAL else AlertType.BATTERY_LOW,
+                "$percent%",
+            )
+        }
+    }
+
+    /** Device-side "offline > X min" — queued now, delivered when data returns. */
+    private suspend fun checkConnectivity(now: Long) {
+        if (DeviceStatus.hasInternet(this)) {
+            prefs.offlineSince = 0L
+            prefs.offlineAlerted = false
+            return
+        }
+        if (prefs.offlineSince == 0L) prefs.offlineSince = now
+        val offlineMin = (now - prefs.offlineSince) / 60_000L
+        if (!prefs.offlineAlerted && offlineMin >= prefs.offlineThresholdMin) {
+            prefs.offlineAlerted = true
+            AlertManager.raise(this, AlertType.DEVICE_OFFLINE, "No data connection for $offlineMin min")
+        }
+    }
+
+    companion object {
+        const val ACTION_START = "${BuildConfig.APPLICATION_ID}.START"
+        const val ACTION_TICK = "${BuildConfig.APPLICATION_ID}.TICK"
+        const val ACTION_SAMPLE_NOW = "${BuildConfig.APPLICATION_ID}.SAMPLE_NOW"
+
+        const val NORMAL_INTERVAL_MIN = 10
+        const val LOW_BATTERY_INTERVAL_MIN = 20
+        const val VERY_LOW_BATTERY_INTERVAL_MIN = 30
+        const val BATTERY_LOW = 20
+        const val BATTERY_CRITICAL = 10
+        private const val DUE_TOLERANCE_MS = 30_000L
+
+        private val _running = MutableStateFlow(false)
+        val running: StateFlow<Boolean> = _running
+
+        /** < 20 %: 20 min; ≤ 10 %: 30 min; charging always uses the normal cadence. */
+        fun intervalMinutes(batteryPercent: Int, charging: Boolean): Int = when {
+            charging -> NORMAL_INTERVAL_MIN
+            batteryPercent <= BATTERY_CRITICAL -> VERY_LOW_BATTERY_INTERVAL_MIN
+            batteryPercent < BATTERY_LOW -> LOW_BATTERY_INTERVAL_MIN
+            else -> NORMAL_INTERVAL_MIN
+        }
+
+        fun start(context: Context, action: String = ACTION_START): Boolean {
+            val i = Intent(context, TrackingService::class.java).setAction(action)
+            return try {
+                ContextCompat.startForegroundService(context, i)
+                true
+            } catch (e: Exception) {
+                // ForegroundServiceStartNotAllowedException (API 31+) when started from the
+                // background without an exemption. The heartbeat alarm will retry.
+                L.w("startForegroundService refused", e)
+                false
+            }
+        }
+
+        fun stop(context: Context) {
+            context.stopService(Intent(context, TrackingService::class.java))
+            HeartbeatScheduler.cancel(context)
+        }
+    }
+}
+
+fun GeofenceMath.Status.toZone(): ZoneStatus = when (this) {
+    GeofenceMath.Status.INSIDE -> ZoneStatus.INSIDE
+    GeofenceMath.Status.NEAR_BOUNDARY -> ZoneStatus.NEAR_BOUNDARY
+    GeofenceMath.Status.OUTSIDE -> ZoneStatus.OUTSIDE
+}
