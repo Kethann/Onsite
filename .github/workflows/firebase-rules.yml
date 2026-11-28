@@ -1,0 +1,23 @@
+# Keeps Firebase in step with the repo: when firebase/ changes on main, publish the Firestore rules + indexes.
+# (App releases use release.yml; this file only handles the Firebase security rules.)
+name: Deploy Firebase rules
+on:
+  push:
+    branches: [main]
+    paths: ['firebase/**', 'firebase.json', '.firebaserc']
+  workflow_dispatch: {}          # also runnable by hand: GitHub -> Actions -> Deploy Firebase rules -> Run workflow
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - name: Publish Firestore rules and indexes
+        env:
+          FIREBASE_SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          printf '%s' "$FIREBASE_SA" > "$RUNNER_TEMP/sa.json"
+          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/sa.json"
+          npx --yes firebase-tools@latest deploy --only firestore --project onsite-e70ae --non-interactive
