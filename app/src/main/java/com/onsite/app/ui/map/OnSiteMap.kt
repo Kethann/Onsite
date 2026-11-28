@@ -23,6 +23,14 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material3.Icon
+import androidx.compose.material3.SmallFloatingActionButton
+import kotlinx.coroutines.delay
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -96,6 +104,8 @@ fun OnSiteMap(
     vertexLabels: List<String> = emptyList(),
     /** When set, pressing on one of [draftVertices] and dragging moves it (index, new position). */
     onVertexDrag: ((Int, GeoPoint) -> Unit)? = null,
+    /** Show +/- zoom buttons (pinch and double-tap always work too). */
+    showZoomControls: Boolean = true,
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -110,6 +120,7 @@ fun OnSiteMap(
     val vertexDragHandler by rememberUpdatedState(onVertexDrag)
     val currentVertices by rememberUpdatedState(draftVertices)
     val freehandOn by rememberUpdatedState(freehand)
+    val labelsOn by rememberUpdatedState(vertexLabels.isNotEmpty())
 
     DisposableEffect(lifecycle, mapView) {
         var started = false
@@ -136,6 +147,9 @@ fun OnSiteMap(
         mapView.getMapAsync { map ->
             map.uiSettings.isRotateGesturesEnabled = false
             map.uiSettings.isTiltGesturesEnabled = false
+            map.uiSettings.isCompassEnabled = false
+            map.setMinZoomPreference(MIN_ZOOM)
+            map.setMaxZoomPreference(MAX_ZOOM) // OSM tiles stop at 19; beyond that they only blur
             map.setStyle(Style.Builder().fromJson(OSM_STYLE)) { style ->
                 addLayers(style)
                 map.addOnMapClickListener { ll ->
@@ -149,8 +163,8 @@ fun OnSiteMap(
                         else -> false
                     }
                 }
-                map.addOnCameraMoveListener { cameraTick++ }
-                map.addOnCameraIdleListener { cameraTick++ }
+                map.addOnCameraMoveListener { if (labelsOn) cameraTick++ }
+                map.addOnCameraIdleListener { if (labelsOn) cameraTick++ }
                 installVertexDrag(mapView, map, { if (freehandOn) null else vertexDragHandler }, { currentVertices })
                 ready = map to style
             }
@@ -175,15 +189,25 @@ fun OnSiteMap(
     }
     LaunchedEffect(ready, camera?.key) {
         val map = ready?.first ?: return@LaunchedEffect
+        // Framing a box before the view has a size throws; wait for layout first.
+        var waited = 0
+        while ((mapView.width == 0 || mapView.height == 0) && waited < 60) { delay(50); waited++ }
         val pts = camera?.points.orEmpty()
-        when {
-            pts.isEmpty() -> map.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(DEFAULT.lat, DEFAULT.lng), 4.5))
-            pts.size == 1 || pts.distinct().size == 1 ->
-                map.easeCamera(CameraUpdateFactory.newLatLngZoom(LatLng(pts[0].lat, pts[0].lng), camera!!.singleZoom), 600)
-            else -> {
-                val b = LatLngBounds.Builder().apply { pts.forEach { include(LatLng(it.lat, it.lng)) } }.build()
-                val pad = (56 * context.resources.displayMetrics.density).toInt()
-                map.easeCamera(CameraUpdateFactory.newLatLngBounds(b, pad), 600)
+        runCatching {
+            when {
+                pts.isEmpty() -> map.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(DEFAULT.lat, DEFAULT.lng), 4.5))
+                pts.size == 1 || pts.distinct().size == 1 ->
+                    map.easeCamera(CameraUpdateFactory.newLatLngZoom(LatLng(pts[0].lat, pts[0].lng), camera!!.singleZoom), 600)
+                else -> {
+                    val b = LatLngBounds.Builder().apply { pts.forEach { include(LatLng(it.lat, it.lng)) } }.build()
+                    val pad = (56 * context.resources.displayMetrics.density).toInt()
+                    val fit = map.getCameraForLatLngBounds(b, intArrayOf(pad, pad, pad, pad))
+                    if (fit != null) {
+                        // Cap the zoom so a tiny site doesn't slam the camera to street-corner level.
+                        val z = fit.zoom.coerceIn(MIN_ZOOM, 18.0)
+                        map.easeCamera(CameraUpdateFactory.newLatLngZoom(fit.target!!, z), 600)
+                    } else map.easeCamera(CameraUpdateFactory.newLatLngBounds(b, pad), 600)
+                }
             }
         }
     }
@@ -220,6 +244,16 @@ fun OnSiteMap(
                 if (pts.size >= 3) onFreehandShape?.invoke(pts)
             }
         }
+        val zoomMap = ready?.first
+        if (showZoomControls && zoomMap != null) {
+            Column(
+                Modifier.align(Alignment.CenterEnd).padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                SmallFloatingActionButton(onClick = { zoomMap.animateCamera(CameraUpdateFactory.zoomIn()) }) { Icon(Icons.Filled.Add, "Zoom in") }
+                SmallFloatingActionButton(onClick = { zoomMap.animateCamera(CameraUpdateFactory.zoomOut()) }) { Icon(Icons.Filled.Remove, "Zoom out") }
+            }
+        }
         Text(
             "© OpenStreetMap contributors",
             style = MaterialTheme.typography.labelSmall,
@@ -246,6 +280,10 @@ private fun installVertexDrag(
     var dragging = -1
     mapView.setOnTouchListener { v, e ->
         val h = handler()
+        // Never let a scrolling parent steal pan/pinch gestures from the map.
+        if (e.actionMasked == MotionEvent.ACTION_DOWN || e.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
+            v.parent?.requestDisallowInterceptTouchEvent(true)
+        }
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 dragging = -1
@@ -368,6 +406,8 @@ private const val LAYER_PINS = "pins-layer"
 private const val EMPTY_FC = "{\"type\":\"FeatureCollection\",\"features\":[]}"
 /** Fallback view when there's nothing to frame (centre of India). */
 val DEFAULT = GeoPoint(20.5937, 78.9629)
+private const val MIN_ZOOM = 3.0
+private const val MAX_ZOOM = 19.0
 
 private const val OSM_STYLE = """
 {

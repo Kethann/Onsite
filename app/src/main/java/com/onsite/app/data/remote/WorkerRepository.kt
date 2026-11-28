@@ -32,7 +32,7 @@ class WorkerRepository(
         class NotConfigured : PairingError("This app build isn't connected to a server yet.")
     }
 
-    data class Pairing(val workerName: String, val siteName: String?, val shift: String?)
+    data class Pairing(val workerName: String, val siteName: String?)
 
     suspend fun pair(rawCode: String): Pairing {
         val code = PairingCodes.normalize(rawCode)
@@ -65,7 +65,6 @@ class WorkerRepository(
             return Pairing(
                 workerName = prefs.workerName ?: "",
                 siteName = site?.name,
-                shift = site?.takeIf { com.onsite.app.core.ShiftWindow.ENABLED }?.let { com.onsite.app.core.ShiftWindow.formatRange(it.shiftStartMin, it.shiftEndMin) },
             )
         } catch (e: FirebaseFirestoreException) {
             L.w("pairing failed: ${e.code}", e)

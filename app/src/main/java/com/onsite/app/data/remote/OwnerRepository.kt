@@ -1,6 +1,7 @@
 package com.onsite.app.data.remote
 
 import android.content.Context
+import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.firestore.DocumentChange
 import com.google.firebase.firestore.FieldValue
@@ -12,6 +13,7 @@ import com.google.firebase.messaging.FirebaseMessaging
 import com.onsite.app.core.L
 import com.onsite.app.core.SecurePrefs
 import com.onsite.app.data.local.AlertEventEntity
+import com.onsite.app.data.local.AlertType
 import com.onsite.app.data.local.OnSiteDatabase
 import com.onsite.app.data.local.SiteEntity
 import com.onsite.app.data.local.WorkerEntity
@@ -50,6 +52,8 @@ class OwnerRepository(
     suspend fun signIn(email: String, password: String) {
         try {
             FirebaseProvider.requireAuth().signInWithEmailAndPassword(email.trim(), password).await()
+        } catch (e: FirebaseNetworkException) {
+            throw IllegalArgumentException("No internet connection. Check your network and try again.", e)
         } catch (e: FirebaseAuthException) {
             throw IllegalArgumentException("Email or password is wrong. Tap \"Forgot password\" to reset it.", e)
         }
@@ -60,6 +64,8 @@ class OwnerRepository(
     suspend fun register(email: String, password: String) {
         try {
             FirebaseProvider.requireAuth().createUserWithEmailAndPassword(email.trim(), password).await()
+        } catch (e: FirebaseNetworkException) {
+            throw IllegalArgumentException("No internet connection. Check your network and try again.", e)
         } catch (e: FirebaseAuthException) {
             throw IllegalArgumentException(e.message ?: "Couldn't create the account.", e)
         }
@@ -135,6 +141,38 @@ class OwnerRepository(
             }
     }
 
+    /**
+     * Asks a worker's phone (or every paired phone when [workerId] is null) for a fresh
+     * location right now instead of waiting for the 10-minute cycle. It is a field on the
+     * worker's Firestore doc that the phone's tracking service watches; nothing is shown
+     * on the worker's screen. Demo mode has nothing to ask.
+     */
+    suspend fun requestLiveLocation(workerId: String?) {
+        if (isDemo) return
+        val fs = FirebaseProvider.requireDb()
+        val uid = ownerId ?: return
+        val ids = if (workerId != null) listOf(workerId)
+                  else withContext(Dispatchers.IO) { db.workerDao().all().filter { it.deviceUid != null }.map { it.id } }
+        val now = System.currentTimeMillis()
+        ids.forEach { Paths.workers(fs, uid).document(it).update("locateRequestAt", now).await() }
+    }
+
+    private val massMovement = MassMovementDetector()
+
+    /** Two or more workers crossing out together is a possible escape: one red alert for the owner. */
+    private suspend fun checkGroupCrossing(alerts: List<AlertEventEntity>) {
+        val uid = ownerId ?: return
+        val hit = massMovement.onAlerts(alerts, System.currentTimeMillis()) ?: return
+        val alert = AlertEventEntity(
+            id = UUID.randomUUID().toString(), ownerId = uid, workerId = null, workerName = "Multiple workers",
+            siteId = null, type = AlertType.MASS_MOVEMENT, severity = AlertType.MASS_MOVEMENT.severity,
+            message = "${hit.workerIds.size} workers crossed out of the site zone at about the same time: ${hit.names.joinToString(", ")}",
+            createdAt = System.currentTimeMillis(), synced = true,
+        )
+        db.alertDao().upsertAll(listOf(alert))
+        OwnerAlerts.deliver(context, listOf(alert))
+    }
+
     fun stopSync() {
         listeners.forEach { it.remove() }
         listeners.clear()
@@ -162,6 +200,7 @@ class OwnerRepository(
     }
 
     suspend fun notifyNewAlerts(alerts: List<AlertEventEntity>) {
+        checkGroupCrossing(alerts)
         val since = prefs.ownerLastNotifiedAlertAt
         val toShow = alerts.filter { it.createdAt > since && !it.read }.sortedBy { it.createdAt }
         if (toShow.isEmpty()) return
@@ -283,6 +322,22 @@ class OwnerRepository(
         return code
     }
 
+    /**
+     * Logs the worker's phone out without deleting the worker: the phone stops tracking and returns
+     * to its start screen. The pairing code stays valid, so they can sign in again with it.
+     */
+    suspend fun logoutWorker(worker: WorkerEntity) {
+        val uid = ownerId ?: return
+        if (!isDemo) {
+            val fs = FirebaseProvider.requireDb()
+            fs.batch().apply {
+                worker.deviceUid?.let { delete(Paths.devices(fs, uid).document(it)) }
+                update(Paths.workers(fs, uid).document(worker.id), mapOf("deviceUid" to null, "pairedAt" to null, "claimCode" to null))
+            }.commit().await()
+        }
+        db.workerDao().upsert(worker.copy(deviceUid = null, pairedAt = null))
+    }
+
     suspend fun removeWorker(worker: WorkerEntity) {
         val uid = ownerId ?: return
         db.workerDao().delete(worker.id)
@@ -369,6 +424,8 @@ class OwnerRepository(
     }
 
     companion object {
+        /** Owner email pre-filled on the sign-in screen (password is never stored in code). */
+        const val DEFAULT_OWNER_EMAIL = "voletikethan120@gmail.com"
         const val DEMO_OWNER = "demo-owner"
         const val ALERT_WINDOW = 300
     }

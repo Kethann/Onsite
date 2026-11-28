@@ -57,7 +57,7 @@ fun SitesScreen(vm: OwnerViewModel, onEdit: (String) -> Unit) {
                                 Text(s.name, style = MaterialTheme.typography.titleMedium)
                                 Text(
                                     listOf(
-                                        (if (s.type == SiteType.CIRCLE) "Circle · ${s.radiusM.toInt()} m" else "Shape · ${s.polygon.size} points") +
+                                        (if (s.type == SiteType.CIRCLE) "Circle · ${com.onsite.app.ui.common.formatDistance(s.radiusM)}" else "Shape · ${s.polygon.size} points") +
                                             listOfNotNull("L2".takeIf { s.layer2.size >= 3 }, "L3".takeIf { s.layer3.size >= 3 })
                                                 .takeIf { it.isNotEmpty() }?.joinToString(" + ", prefix = " · layers ").orEmpty(),
                                         "$count worker${if (count == 1) "" else "s"}",

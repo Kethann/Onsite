@@ -62,7 +62,7 @@ class WorkerViewModel(app: Application) : AndroidViewModel(app) {
             val ctx = getApplication<Application>()
             val fix = runCatching { LocationProvider(ctx).currentFix(15_000) }.getOrNull()
             repo.debugLocalPair(fix?.let { GeoPoint(it.lat, it.lng) } ?: GeoPoint(17.4435, 78.3772))
-            _pair.value = PairState.Success(WorkerRepository.Pairing("Demo Worker", "Demo Site", "All day"))
+            _pair.value = PairState.Success(WorkerRepository.Pairing("Demo Worker", "Demo Site"))
         }
     }
 
@@ -81,14 +81,7 @@ class WorkerViewModel(app: Application) : AndroidViewModel(app) {
     fun unpairAndReset(onDone: () -> Unit) {
         val ctx = getApplication<Application>()
         viewModelScope.launch {
-            TrackingService.stop(ctx)
-            SyncScheduler.cancelAll(ctx)
-            if (com.onsite.app.admin.OnSiteDeviceAdminReceiver.isActive(ctx)) {
-                com.onsite.app.admin.OnSiteDeviceAdminReceiver.removeAuthorized(ctx)
-            }
-            AppGraph.ownerRepository.clearLocalCache()
-            com.onsite.app.data.remote.FirebaseProvider.auth()?.signOut()
-            prefs.clearAll()
+            com.onsite.app.data.remote.WorkerReset.perform(ctx)
             onDone()
         }
     }

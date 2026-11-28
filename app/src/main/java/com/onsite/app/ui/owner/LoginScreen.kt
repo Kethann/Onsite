@@ -39,6 +39,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.onsite.app.core.AppGraph
+import com.onsite.app.data.remote.OwnerRepository
 import com.onsite.app.ui.common.MinTouch
 import kotlinx.coroutines.launch
 
@@ -46,7 +47,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun LoginScreen(onSignedIn: () -> Unit, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
-    var email by rememberSaveable { mutableStateOf(AppGraph.prefs.lastOwnerEmail.orEmpty()) }
+    var email by rememberSaveable { mutableStateOf(AppGraph.prefs.lastOwnerEmail ?: OwnerRepository.DEFAULT_OWNER_EMAIL) }
     var password by rememberSaveable { mutableStateOf("") }
     var showPassword by rememberSaveable { mutableStateOf(false) }
     var register by rememberSaveable { mutableStateOf(false) }

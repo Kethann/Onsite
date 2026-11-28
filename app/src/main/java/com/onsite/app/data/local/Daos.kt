@@ -51,6 +51,8 @@ interface WorkerDao {
     @Upsert suspend fun upsert(worker: WorkerEntity)
     @Upsert suspend fun upsertAll(workers: List<WorkerEntity>)
 
+    @Query("SELECT * FROM workers") suspend fun all(): List<WorkerEntity>
+
     @Query("SELECT COUNT(*) FROM workers") suspend fun count(): Int
 
     @Query("DELETE FROM workers WHERE id = :id") suspend fun delete(id: String)

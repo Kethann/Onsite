@@ -181,6 +181,7 @@ fun WorkerDetailScreen(vm: OwnerViewModel, workerId: String, onRemoved: () -> Un
     var editing by remember { mutableStateOf(false) }
     var confirmRegen by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf(false) }
+    var confirmLogout by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -228,6 +229,10 @@ fun WorkerDetailScreen(vm: OwnerViewModel, workerId: String, onRemoved: () -> Un
 
         OutlinedButton(onClick = { editing = true }, modifier = Modifier.fillMaxWidth().heightIn(min = MinTouch)) { Text("Edit details / change site") }
         Spacer(Modifier.height(8.dp))
+        if (w.deviceUid != null) {
+            OutlinedButton(onClick = { confirmLogout = true }, modifier = Modifier.fillMaxWidth().heightIn(min = MinTouch)) { Text("Log out worker's phone") }
+            Spacer(Modifier.height(8.dp))
+        }
         OutlinedButton(onClick = { confirmRegen = true }, modifier = Modifier.fillMaxWidth().heightIn(min = MinTouch)) {
             Text(if (w.deviceUid == null) "Generate new code" else "Re-pair on a new phone")
         }
@@ -244,18 +249,25 @@ fun WorkerDetailScreen(vm: OwnerViewModel, workerId: String, onRemoved: () -> Un
         onDismiss = { editing = false },
         onSave = { n, p, sid -> vm.updateWorker(w, n, p, sid); editing = false },
     )
-    if (confirmRegen) AlertDialog(
-        onDismissRequest = { confirmRegen = false },
-        title = { Text("Issue a new pairing code?") },
-        text = { Text("The current phone (if any) stops reporting immediately. Use this when a worker changes phones.") },
-        confirmButton = { TextButton(onClick = { vm.regenerateCode(w); confirmRegen = false }) { Text("New code") } },
-        dismissButton = { TextButton(onClick = { confirmRegen = false }) { Text("Cancel") } },
+    if (confirmLogout) OwnerActionGate(
+        title = "Log out ${w.name}?",
+        text = "Their phone stops tracking and returns to the start screen. The worker stays in your list and can sign in again with the same code.",
+        confirmLabel = "Log out",
+        onConfirmed = { confirmLogout = false; vm.logoutWorker(w) },
+        onDismiss = { confirmLogout = false },
     )
-    if (confirmRemove) AlertDialog(
-        onDismissRequest = { confirmRemove = false },
-        title = { Text("Remove ${w.name}?") },
-        text = { Text("This deletes the worker and their location history. Their phone will stop reporting.") },
-        confirmButton = { TextButton(onClick = { confirmRemove = false; vm.removeWorker(w, onRemoved) }) { Text("Remove") } },
-        dismissButton = { TextButton(onClick = { confirmRemove = false }) { Text("Cancel") } },
+    if (confirmRegen) OwnerActionGate(
+        title = "Issue a new pairing code?",
+        text = "The current phone (if any) stops reporting immediately. Use this when a worker changes phones.",
+        confirmLabel = "New code",
+        onConfirmed = { vm.regenerateCode(w); confirmRegen = false },
+        onDismiss = { confirmRegen = false },
+    )
+    if (confirmRemove) OwnerActionGate(
+        title = "Remove ${w.name}?",
+        text = "This deletes the worker and their location history. Their phone will stop reporting.",
+        confirmLabel = "Remove",
+        onConfirmed = { confirmRemove = false; vm.removeWorker(w, onRemoved) },
+        onDismiss = { confirmRemove = false },
     )
 }

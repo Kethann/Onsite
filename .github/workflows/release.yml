@@ -1,0 +1,78 @@
+# Push a version tag and GitHub does the rest:
+#   git tag -a v1.1.0 -m "What changed" && git push origin v1.1.0
+# -> builds the signed APK -> publishes a GitHub Release -> updates Firebase appConfig/latest
+# -> phones self-update within ~15 minutes.
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Refresh tags (keeps the tag message)
+        run: git fetch --tags --force
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+
+      - name: Work out version and notes
+        id: v
+        run: |
+          NAME="${GITHUB_REF_NAME#v}"
+          [[ "$NAME" =~ ^[0-9]+(\.[0-9]+){1,2}$ ]] || { echo "Tag must look like v1.2.0"; exit 1; }
+          CODE=$(( ($(date +%s) - 1767225600) / 60 ))   # always increases; fits an Int
+          NOTES="$(git tag -l --format='%(contents)' "$GITHUB_REF_NAME")"
+          [ -n "$NOTES" ] || NOTES="OnSite $NAME"
+          { echo "name=$NAME"; echo "code=$CODE"; } >> "$GITHUB_OUTPUT"
+          { echo "notes<<EOF_NOTES"; echo "$NOTES"; echo "EOF_NOTES"; } >> "$GITHUB_OUTPUT"
+
+      - name: Restore secrets to files
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          KEYSTORE_B64: ${{ secrets.ONSITE_KEYSTORE_BASE64 }}
+        run: |
+          echo "$GOOGLE_SERVICES_JSON" | base64 -d > app/google-services.json
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+
+      - name: Build signed release APK
+        env:
+          ONSITE_KEYSTORE: ${{ runner.temp }}/release.jks
+          ONSITE_KEYSTORE_PASSWORD: ${{ secrets.ONSITE_KEYSTORE_PASSWORD }}
+          ONSITE_KEY_ALIAS: ${{ secrets.ONSITE_KEY_ALIAS }}
+          ONSITE_KEY_PASSWORD: ${{ secrets.ONSITE_KEY_PASSWORD }}
+        run: |
+          ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease \
+            -PversionCode=${{ steps.v.outputs.code }} -PversionName=${{ steps.v.outputs.name }}
+          cp app/build/outputs/apk/release/app-universal-release.apk "OnSite-${{ steps.v.outputs.name }}.apk"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTES: ${{ steps.v.outputs.notes }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "OnSite-${{ steps.v.outputs.name }}.apk" \
+            --title "OnSite ${{ steps.v.outputs.name }}" --notes "$NOTES"
+
+      - name: Check the download link works
+        run: |
+          URL="https://github.com/${{ github.repository }}/releases/download/${GITHUB_REF_NAME}/OnSite-${{ steps.v.outputs.name }}.apk"
+          for i in 1 2 3 4 5; do
+            code="$(curl -sIL -o /dev/null -w '%{http_code}' "$URL" || true)"; [ "$code" = 200 ] && break; sleep 4
+          done
+          [ "$code" = 200 ] || { echo "Link not downloadable (HTTP $code); Firebase NOT updated."; exit 1; }
+          echo "APK_URL=$URL" >> "$GITHUB_ENV"
+
+      - name: Tell Firebase (phones update themselves)
+        env:
+          FIREBASE_SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          NOTES: ${{ steps.v.outputs.notes }}
+        run: |
+          printf '%s' "$FIREBASE_SA" > "$RUNNER_TEMP/sa.json"
+          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/sa.json"
+          (cd scripts && npm install --silent)
+          node scripts/publish-config.mjs "${{ steps.v.outputs.code }}" "${{ steps.v.outputs.name }}" "$APK_URL" "$NOTES"

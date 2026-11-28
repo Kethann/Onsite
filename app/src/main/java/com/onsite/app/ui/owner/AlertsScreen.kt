@@ -60,7 +60,7 @@ import java.util.Date
 import java.util.Locale
 
 fun AlertType.icon(): ImageVector = when (this) {
-    AlertType.ZONE_EXIT, AlertType.BEYOND_LAYERS -> Icons.Filled.ExitToApp
+    AlertType.ZONE_EXIT, AlertType.BEYOND_LAYERS, AlertType.MASS_MOVEMENT -> Icons.Filled.ExitToApp
     AlertType.LAYER_2, AlertType.LAYER_3 -> Icons.Filled.Layers
     AlertType.ZONE_ENTER -> Icons.Filled.Login
     AlertType.GPS_DISABLED, AlertType.PERMISSION_REVOKED -> Icons.Filled.LocationOff

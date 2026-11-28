@@ -132,6 +132,7 @@ fun OwnerHome(openAlerts: Boolean, onSignedOut: () -> Unit, vm: OwnerViewModel =
             onViewOnMap = { wid -> nav.navigate("map?focus=$wid") { launchSingleTop = true } },
             onOpenAlerts = { goTab("alerts") },
             onRead = vm::markRead,
+            onLiveStatus = { vm.requestLive(it) },
         )
         NavHost(nav, startDestination = "overview", modifier = Modifier.padding(pad)) {
             composable("overview") {

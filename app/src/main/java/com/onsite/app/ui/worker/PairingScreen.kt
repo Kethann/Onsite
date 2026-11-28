@@ -80,7 +80,7 @@ fun PairingScreen(vm: WorkerViewModel, step: String, onPaired: () -> Unit) {
             Text("Phone linked", style = MaterialTheme.typography.headlineSmall)
             Spacer(Modifier.height(8.dp))
             Text(
-                listOfNotNull(p.workerName.ifBlank { null }, p.siteName?.let { "Site: $it" }, p.shift?.let { "Shift: $it" })
+                listOfNotNull(p.workerName.ifBlank { null }, p.siteName?.let { "Site: $it" })
                     .joinToString("\n"),
                 textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge,
             )

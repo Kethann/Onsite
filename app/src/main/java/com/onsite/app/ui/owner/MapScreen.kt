@@ -22,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -68,14 +69,23 @@ fun MapScreen(vm: OwnerViewModel, focusWorkerId: String?) {
     val sites by vm.sites.collectAsState()
     var selected by rememberSaveable(focusWorkerId) { mutableStateOf(focusWorkerId) }
     var fitAll by remember { mutableIntStateOf(0) }
+    // Opened from an alert (notification, pop-up or overview): ask that phone for a fresh fix straight away.
+    // Silent on the worker's side. Pop-up already asks, so this mostly covers notification taps.
+    var liveBase by remember { mutableStateOf<Pair<String, Long?>?>(null) } // workerId to lastUpdate when asked
+    LaunchedEffect(focusWorkerId, statuses != null) {
+        val w = statuses.orEmpty().firstOrNull { it.worker.id == focusWorkerId } ?: return@LaunchedEffect
+        liveBase = w.worker.id to w.worker.lastUpdate
+        // Skip if the phone reported in the last 2 minutes (saves its battery on repeated taps).
+        if (System.currentTimeMillis() - (w.worker.lastUpdate ?: 0L) > 120_000L) vm.requestLive(w.worker.id, quiet = true)
+    }
 
     val located = statuses.orEmpty().filter { it.worker.lastLat != null && it.worker.lastLng != null }
     val pins = located.map { MapPin(it.worker.id, GeoPoint(it.worker.lastLat!!, it.worker.lastLng!!), it.dot.hex()) }
     val focus = located.firstOrNull { it.worker.id == focusWorkerId }
 
-    val camera = remember(focus?.worker?.id, fitAll, sites.size, pins.size) {
+    val camera = remember(focus?.worker?.id, fitAll, sites.isNotEmpty(), pins.isNotEmpty()) {
         if (focus != null && fitAll == 0) CameraTarget(listOf(GeoPoint(focus.worker.lastLat!!, focus.worker.lastLng!!)), key = "w${focus.worker.id}")
-        else CameraTarget(sites.flatMap { it.ring() } + pins.map { it.point }, key = "all$fitAll${sites.size}${pins.size}")
+        else CameraTarget(sites.flatMap { it.ring() } + pins.map { it.point }, key = "all$fitAll${sites.isNotEmpty()}${pins.isNotEmpty()}")
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -135,6 +145,19 @@ fun MapScreen(vm: OwnerViewModel, focusWorkerId: String?) {
                         )
                     }
                     IconButton(onClick = { selected = null }) { Icon(Icons.Filled.Close, "Close") }
+                }
+                val waiting = liveBase?.let { (id, base) -> id == sel.worker.id && sel.worker.lastUpdate == base } == true
+                val got = liveBase?.let { (id, base) -> id == sel.worker.id && sel.worker.lastUpdate != base } == true
+                Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.OutlinedButton(onClick = {
+                        liveBase = sel.worker.id to sel.worker.lastUpdate
+                        vm.requestLive(sel.worker.id, quiet = true)
+                    }) { Text("Get live location now") }
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        when { waiting -> "Asking the phone… usually under a minute"; got -> "Live location received"; else -> "" },
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         } else if (pins.isEmpty()) {

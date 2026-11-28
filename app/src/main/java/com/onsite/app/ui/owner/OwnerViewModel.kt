@@ -65,7 +65,7 @@ class OwnerViewModel(app: Application) : AndroidViewModel(app) {
         // Owner-side offline detection → one alert per offline episode (deterministic id).
         viewModelScope.launch {
             statuses.collect { list ->
-                list?.filter { it.offline && it.onShift && it.worker.lastUpdate != null }?.forEach { s ->
+                list?.filter { it.offline && it.worker.lastUpdate != null }?.forEach { s ->
                     val w = s.worker
                     repo.raiseOwnerAlert(
                         AlertEventEntity(
@@ -112,6 +112,7 @@ class OwnerViewModel(app: Application) : AndroidViewModel(app) {
         launchAction("Saved") { repo.updateWorker(w, name, phone, siteId) }
 
     fun regenerateCode(w: WorkerEntity) = launchAction("New code issued — the old phone is unlinked") { repo.regeneratePairingCode(w) }
+    fun logoutWorker(w: WorkerEntity) = launchAction("${w.name} logged out. Their phone will return to the start screen.") { repo.logoutWorker(w) }
     fun removeWorker(w: WorkerEntity, onDone: () -> Unit) = launchAction("${w.name} removed") { repo.removeWorker(w); onDone() }
     fun markAllRead() = launchAction { repo.markAllAlertsRead() }
 
@@ -157,6 +158,10 @@ class OwnerViewModel(app: Application) : AndroidViewModel(app) {
             remote = false,
         )
     }
+
+    /** Ask a worker's phone (null = every paired phone) for a fresh location right now. Silent on the worker's side. */
+    fun requestLive(workerId: String?, quiet: Boolean = false) =
+        launchAction(if (quiet) null else "Live location requested. It usually arrives within a minute.") { repo.requestLiveLocation(workerId) }
 
     fun markRead(id: String) = launchAction { repo.markAlertRead(id) }
 

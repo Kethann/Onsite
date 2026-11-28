@@ -31,7 +31,13 @@ import com.onsite.app.ui.common.relativeTime
  * Alerts queue up; the newest critical one is shown first.
  */
 @Composable
-fun AlertPopupHost(onViewOnMap: (workerId: String) -> Unit, onOpenAlerts: () -> Unit, onRead: (String) -> Unit) {
+fun AlertPopupHost(
+    onViewOnMap: (workerId: String) -> Unit,
+    onOpenAlerts: () -> Unit,
+    onRead: (String) -> Unit,
+    /** Live status: asks the phone(s) for a location right now. null = all workers. */
+    onLiveStatus: (workerId: String?) -> Unit,
+) {
     val queue = remember { mutableStateListOf<AlertEventEntity>() }
     val haptics = LocalHapticFeedback.current
 
@@ -78,13 +84,19 @@ fun AlertPopupHost(onViewOnMap: (workerId: String) -> Unit, onOpenAlerts: () -> 
         },
         confirmButton = {
             val wid = a.workerId
+            val group = wid == null && a.type == com.onsite.app.data.local.AlertType.MASS_MOVEMENT
             Button(
                 onClick = {
                     onRead(a.id); close()
-                    if (wid != null) onViewOnMap(wid) else onOpenAlerts()
+                    // Live status: ask the phone(s) for a fresh fix straight away, then show the map.
+                    when {
+                        wid != null -> { onLiveStatus(wid); onViewOnMap(wid) }
+                        group -> { onLiveStatus(null); onViewOnMap("all") }
+                        else -> onOpenAlerts()
+                    }
                 },
                 colors = if (critical) ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error) else ButtonDefaults.buttonColors(),
-            ) { Text(if (wid != null) "View on map" else "Open alerts") }
+            ) { Text(if (wid != null || group) "Live status" else "Open alerts") }
         },
         dismissButton = {
             if (queue.size > 1) TextButton(onClick = { queue.clear() }) { Text("Dismiss all") }

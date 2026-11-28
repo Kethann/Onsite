@@ -1,6 +1,10 @@
 package com.onsite.app.ui.owner
 
 import android.Manifest
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.horizontalScroll
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -36,6 +40,7 @@ import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -82,6 +87,10 @@ fun SiteEditorScreen(vm: OwnerViewModel, siteId: String, onDone: () -> Unit) {
     val layer3 = remember { mutableStateListOf<GeoPoint>().apply { existing?.layer3?.let { addAll(it) } } }
     var activeLayer by remember { mutableIntStateOf(1) }
     var freehand by remember { mutableStateOf(false) }
+    var radiusEdits by remember { mutableIntStateOf(0) }
+    var fitTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(radiusEdits) { if (radiusEdits > 0) { kotlinx.coroutines.delay(800); fitTick = radiusEdits } }
+    var advanced by remember { mutableStateOf(existing != null && (existing.layer2.isNotEmpty() || existing.layer3.isNotEmpty())) }
     var cameraKey by remember { mutableIntStateOf(0) }
     var myLocation by remember { mutableStateOf<GeoPoint?>(null) }
 
@@ -92,16 +101,29 @@ fun SiteEditorScreen(vm: OwnerViewModel, siteId: String, onDone: () -> Unit) {
             else -> emptyList()
         }
     }
-    val camera = myLocation?.let { CameraTarget(listOf(it), key = "me$cameraKey", singleZoom = 17.0) }
+    // After the radius is edited, re-frame so the whole circle stays visible (works for km-sized sites too).
+    val camera = if (fitTick > 0 && type == SiteType.CIRCLE && center != null)
+        CameraTarget(GeofenceMath.circleToPolygon(center!!, radius.toDouble()), key = "fit$fitTick")
+    else myLocation?.let { CameraTarget(listOf(it), key = "me$cameraKey", singleZoom = 17.0) }
         ?: CameraTarget(initialCamera, key = "init")
 
-    val locate: () -> Unit = {
+    fun locate(markCentre: Boolean) {
         scope.launch {
-            LocationProvider(context).currentFix(20_000)?.let { myLocation = GeoPoint(it.lat, it.lng); cameraKey++ }
+            LocationProvider(context).currentFix(20_000)?.let {
+                myLocation = GeoPoint(it.lat, it.lng); cameraKey++
+                fitTick = 0 // let this move win over the earlier "fit the circle" framing
+                // New circular site: tapping "my location" also marks the centre, so one tap is enough.
+                if (markCentre && existing == null && type == SiteType.CIRCLE && center == null && activeLayer == 1) center = myLocation
+            }
         }
     }
+    LaunchedEffect(Unit) {
+        val granted = androidx.core.content.ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (existing == null && initialCamera.isEmpty() && granted) locate(markCentre = false)
+    }
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
-        if (r.values.any { it }) locate()
+        if (r.values.any { it }) locate(markCentre = true)
     }
 
     val ring: List<GeoPoint> = when (type) {
@@ -158,7 +180,7 @@ fun SiteEditorScreen(vm: OwnerViewModel, siteId: String, onDone: () -> Unit) {
     } && layer2.size !in 1..2 && layer3.size !in 1..2
 
     Column(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxWidth().weight(1f)) {
+        Box(Modifier.fillMaxWidth().weight(1.5f)) {
             OnSiteMap(
                 modifier = Modifier.fillMaxSize(),
                 sites = siteOverlays(sites.filter { it.id != siteId }) + ownLayers,
@@ -219,6 +241,26 @@ fun SiteEditorScreen(vm: OwnerViewModel, siteId: String, onDone: () -> Unit) {
         Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(16.dp)) {
             OutlinedTextField(name, { name = it.take(60) }, label = { Text("Site name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.padding(6.dp))
+            if (activeLayer == 1) SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                SegmentedButton(type == SiteType.CIRCLE, { type = SiteType.CIRCLE }, SegmentedButtonDefaults.itemShape(0, 2)) { Text("Circle") }
+                SegmentedButton(type == SiteType.POLYGON, { type = SiteType.POLYGON }, SegmentedButtonDefaults.itemShape(1, 2)) { Text("Draw shape") }
+            }
+            Spacer(Modifier.padding(6.dp))
+            if (activeLayer == 1 && type == SiteType.CIRCLE) {
+                DistanceInput(
+                    "Radius", radius, { radius = it; radiusEdits++ }, 25f, 100_000f,
+                    listOf(100f, 250f, 500f, 1000f, 5000f, 10_000f),
+                    hint = "Type a value in m or km (25 m – 100 km), or tap a quick size.",
+                )
+            }
+            layerWarnings.forEach {
+                Text("⚠ $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
+            Spacer(Modifier.padding(6.dp))
+            TextButton(onClick = { advanced = !advanced; if (!advanced) activeLayer = 1 }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(if (advanced) "Hide advanced options" else "Advanced: outer warning zones, GPS tolerance, distances")
+            }
+            if (advanced) {
             Text("Editing layer", style = MaterialTheme.typography.titleSmall)
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                 listOf(1 to "L1 · Site", 2 to "L2", 3 to "L3").forEachIndexed { i, (l, label) ->
@@ -231,8 +273,8 @@ fun SiteEditorScreen(vm: OwnerViewModel, siteId: String, onDone: () -> Unit) {
             Text(
                 when (activeLayer) {
                     1 -> "L1 is the site itself. Workers inside it are on site."
-                    2 -> "L2 is the first outer zone. A worker entering it raises a warning. Optional."
-                    else -> "L3 is the outer zone. Entering it warns; going beyond it raises a critical alert. Optional."
+                    2 -> "L2 is the first outer zone. A worker entering it gets a notification (not a red alert). Optional."
+                    else -> "L3 is the outer zone. Entering it sends a notification; going beyond it raises a critical alert. Optional."
                 },
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -274,24 +316,13 @@ fun SiteEditorScreen(vm: OwnerViewModel, siteId: String, onDone: () -> Unit) {
                     }
                 }
             }
-            layerWarnings.forEach {
-                Text("⚠ $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            Spacer(Modifier.padding(4.dp))
+            DistanceInput(
+                "Boundary tolerance", buffer, { buffer = it }, 0f, 50_000f,
+                listOf(0f, 20f, 50f, 100f, 500f, 1000f),
+                hint = "Allows for GPS drift. Workers within this distance of the edge show as amber. Up to 50 km.",
+            )
             }
-            Spacer(Modifier.padding(6.dp))
-            if (activeLayer == 1) SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                SegmentedButton(type == SiteType.CIRCLE, { type = SiteType.CIRCLE }, SegmentedButtonDefaults.itemShape(0, 2)) { Text("Circle") }
-                SegmentedButton(type == SiteType.POLYGON, { type = SiteType.POLYGON }, SegmentedButtonDefaults.itemShape(1, 2)) { Text("Draw shape") }
-            }
-            Spacer(Modifier.padding(6.dp))
-            if (activeLayer == 1 && type == SiteType.CIRCLE) {
-                Text("Radius: ${radius.roundToInt()} m", style = MaterialTheme.typography.titleSmall)
-                Slider(value = radius, onValueChange = { radius = (it / 5).roundToInt() * 5f }, valueRange = 25f..2000f)
-            }
-            Text("Boundary tolerance: ${buffer.roundToInt()} m", style = MaterialTheme.typography.titleSmall)
-            Text("Allows for GPS drift. Workers within this distance of the edge show as amber.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Slider(value = buffer, onValueChange = { buffer = it.roundToInt().toFloat() }, valueRange = 0f..150f)
-
             Spacer(Modifier.padding(8.dp))
             Button(
                 enabled = valid,
@@ -305,7 +336,7 @@ fun SiteEditorScreen(vm: OwnerViewModel, siteId: String, onDone: () -> Unit) {
                             centerLat = c.lat, centerLng = c.lng,
                             radiusM = radius.toDouble(), bufferM = buffer.toDouble(),
                             polygon = if (type == SiteType.POLYGON) points.toList() else emptyList(),
-                            // Shift hours are off for now (ShiftWindow.ENABLED); keep any stored values.
+                            // Shift hours were removed; the stored columns are kept only to avoid a DB migration.
                             shiftStartMin = existing?.shiftStartMin ?: 0, shiftEndMin = existing?.shiftEndMin ?: 0, updatedAt = 0,
                             layer2 = layer2.toList().takeIf { it.size >= 3 }.orEmpty(),
                             layer3 = layer3.toList().takeIf { it.size >= 3 }.orEmpty(),
@@ -318,4 +349,63 @@ fun SiteEditorScreen(vm: OwnerViewModel, siteId: String, onDone: () -> Unit) {
         }
     }
 
+}
+
+/** Distance entry in metres or kilometres (stored as metres), with one-tap preset sizes. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DistanceInput(
+    label: String,
+    meters: Float,
+    onChange: (Float) -> Unit,
+    min: Float,
+    max: Float,
+    presets: List<Float>,
+    hint: String,
+) {
+    fun fmt(m: Float, km: Boolean): String =
+        if (km) "%.3f".format(java.util.Locale.US, m / 1000f).trimEnd('0').trimEnd('.') else m.roundToInt().toString()
+
+    var km by remember { mutableStateOf(meters >= 1000f) }
+    var text by remember { mutableStateOf(fmt(meters, km)) }
+    var lastEmitted by remember { mutableStateOf(meters) }
+    // A preset (or any outside change) rewrites the field; the user's own typing does not.
+    LaunchedEffect(meters) { if (kotlin.math.abs(meters - lastEmitted) > 0.5f) { text = fmt(meters, km); lastEmitted = meters } }
+
+    val parsed = text.toFloatOrNull()?.let { it * if (km) 1000f else 1f }
+    val invalid = parsed == null || parsed < min || parsed > max
+    val unitLabel = if (km) "km" else "m"
+
+    Text("$label: ${formatDistance(meters.toDouble())}", style = MaterialTheme.typography.titleSmall)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+            text,
+            { v ->
+                val clean = v.filter { it.isDigit() || it == '.' }.take(9)
+                text = clean
+                clean.toFloatOrNull()?.let { x ->
+                    val m = (x * if (km) 1000f else 1f).coerceIn(min, max)
+                    lastEmitted = m; onChange(m)
+                }
+            },
+            label = { Text(unitLabel) }, singleLine = true, isError = invalid,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            supportingText = { Text(if (invalid) "Allowed: ${formatDistance(min.toDouble())} – ${formatDistance(max.toDouble())}" else "") },
+            modifier = Modifier.weight(1f),
+        )
+        SingleChoiceSegmentedButtonRow(Modifier.width(132.dp).padding(top = 8.dp)) {
+            SegmentedButton(!km, { km = false; text = fmt(meters, false) }, SegmentedButtonDefaults.itemShape(0, 2)) { Text("m") }
+            SegmentedButton(km, { km = true; text = fmt(meters, true) }, SegmentedButtonDefaults.itemShape(1, 2)) { Text("km") }
+        }
+    }
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        presets.forEach { p ->
+            FilterChip(
+                selected = kotlin.math.abs(meters - p) < 0.5f,
+                onClick = { onChange(p); if (p >= 1000f) km = true else if (p < 100f) km = false },
+                label = { Text(formatDistance(p.toDouble())) },
+            )
+        }
+    }
+    Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }

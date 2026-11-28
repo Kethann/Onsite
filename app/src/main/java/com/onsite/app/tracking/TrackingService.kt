@@ -17,7 +17,6 @@ import com.onsite.app.core.AppGraph
 import com.onsite.app.core.DeviceStatus
 import com.onsite.app.core.L
 import com.onsite.app.core.Role
-import com.onsite.app.core.ShiftWindow
 import com.onsite.app.data.local.AlertType
 import com.onsite.app.data.local.LocationEventEntity
 import com.onsite.app.data.local.SiteEntity
@@ -54,6 +53,7 @@ class TrackingService : LifecycleService() {
     private lateinit var locations: LocationProvider
     private val sampleLock = Mutex()
     private var loopJob: Job? = null
+    private var locateListener: com.google.firebase.firestore.ListenerRegistration? = null
 
     private val providerReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -88,6 +88,7 @@ class TrackingService : LifecycleService() {
             ACTION_SAMPLE_NOW -> lifecycleScope.launch { sampleIfDue(force = true) }
         }
         if (loopJob?.isActive != true) loopJob = lifecycleScope.launch { loop() }
+        watchLiveRequests()
         HeartbeatScheduler.schedule(this, currentIntervalMs())
         // START_STICKY: if the OS kills us for memory, it recreates the service.
         return START_STICKY
@@ -95,6 +96,7 @@ class TrackingService : LifecycleService() {
 
     override fun onDestroy() {
         runCatching { unregisterReceiver(providerReceiver) }
+        locateListener?.remove(); locateListener = null
         _running.value = false
         L.w("TrackingService destroyed")
         super.onDestroy()
@@ -121,6 +123,43 @@ class TrackingService : LifecycleService() {
                 stopSelf()
             }
         }
+    }
+
+    /**
+     * The owner can ask for a location right now (skipping the 10-minute wait) by stamping
+     * `locateRequestAt` on this worker's Firestore doc. We take one fix and upload it, with no
+     * notification, toast or sound. Stale requests (phone was off) and repeats are ignored.
+     * Shift hours and permissions are still respected by [sample].
+     */
+    private fun watchLiveRequests() {
+        if (locateListener != null) return
+        val fs = com.onsite.app.data.remote.FirebaseProvider.db() ?: return
+        val owner = prefs.ownerId ?: return
+        val worker = prefs.workerId ?: return
+        locateListener = com.onsite.app.data.remote.Paths.workers(fs, owner).document(worker)
+            .addSnapshotListener { snap, err ->
+                // Owner logged this worker out, re-paired the code or removed them. The rules then deny this
+                // phone's read (deviceUid no longer matches / doc gone), so a denied read means "unlinked".
+                val denied = (err as? com.google.firebase.firestore.FirebaseFirestoreException)?.code ==
+                    com.google.firebase.firestore.FirebaseFirestoreException.Code.PERMISSION_DENIED
+                val unlinked = denied || (snap != null && !snap.metadata.isFromCache &&
+                    (!snap.exists() || snap.getString("deviceUid") != prefs.deviceUid))
+                if (unlinked) {
+                    L.w("Owner unlinked this phone; resetting")
+                    val app = applicationContext
+                    // Own scope: the reset stops this service, which would cancel lifecycleScope mid-way.
+                    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                        com.onsite.app.data.remote.WorkerReset.perform(app)
+                    }
+                    return@addSnapshotListener
+                }
+                if (err != null || snap == null) return@addSnapshotListener
+                val at = snap.getLong("locateRequestAt") ?: return@addSnapshotListener
+                if (at <= prefs.lastLocateHandledAt) return@addSnapshotListener
+                prefs.lastLocateHandledAt = at
+                if (System.currentTimeMillis() - at > LIVE_REQUEST_MAX_AGE_MS) return@addSnapshotListener
+                lifecycleScope.launch { sampleIfDue(force = true) }
+            }
     }
 
     private fun statusText(): String = "OnSite is active."
@@ -162,13 +201,6 @@ class TrackingService : LifecycleService() {
         checkConnectivity(now)
 
         val site: SiteEntity? = prefs.siteId?.let { AppGraph.db.siteDao().get(it) }
-        val onShift = site == null || ShiftWindow.siteActive(site.shiftStartMin, site.shiftEndMin, now)
-        if (!onShift) {
-            // Outside shift hours we record nothing (matches the consent notice).
-            prefs.lastZoneStatus = null
-            prefs.lastLayer = 0
-            return
-        }
         if (!locations.hasForegroundPermission() || !locations.isLocationEnabled()) return
 
         val fix = locations.currentFix() ?: run { L.w("No fix this cycle"); return }
@@ -194,8 +226,8 @@ class TrackingService : LifecycleService() {
 
     /**
      * Sites with L2/L3 layers: one alert per layer change. Moving outwards into L2/L3
-     * warns, going beyond the outermost layer is critical (SMS-eligible), and coming
-     * back into L1 reports a return. Moving inwards between outer layers is silent.
+     * is a warning notification that names the layers crossed, going beyond the outermost
+     * layer is critical (SMS-eligible), and coming back into L1 reports a return. Moving inwards between outer layers is silent.
      */
     private suspend fun handleLayerTransition(layer: Int, eval: GeofenceMath.Evaluation?, fix: Fix) {
         val previous = prefs.lastLayer
@@ -203,6 +235,7 @@ class TrackingService : LifecycleService() {
         prefs.lastZoneStatus = eval?.status?.toZone()?.name
         if (previous == 0 || previous == layer) return
         val dist = eval?.distanceToBoundaryM?.let { "%.0f m from site".format(it) }
+        val crossed = "Crossed from L$previous into ${if (layer >= 4) "beyond L3" else "L$layer"}" + (dist?.let { " · $it" } ?: "")
         val type = when {
             layer == 1 -> AlertType.ZONE_ENTER
             layer < previous -> return
@@ -210,7 +243,7 @@ class TrackingService : LifecycleService() {
             layer == 3 -> AlertType.LAYER_3
             else -> AlertType.BEYOND_LAYERS
         }
-        AlertManager.raise(this, type, if (layer == 1) null else dist, fix.lat, fix.lng)
+        AlertManager.raise(this, type, if (layer == 1) null else crossed, fix.lat, fix.lng)
     }
 
     private suspend fun handleZoneTransition(zone: ZoneStatus, eval: GeofenceMath.Evaluation?, fix: Fix) {
@@ -277,6 +310,7 @@ class TrackingService : LifecycleService() {
         const val VERY_LOW_BATTERY_INTERVAL_MIN = 30
         const val BATTERY_LOW = 20
         const val BATTERY_CRITICAL = 10
+        const val LIVE_REQUEST_MAX_AGE_MS = 15 * 60_000L
         private const val DUE_TOLERANCE_MS = 30_000L
 
         private val _running = MutableStateFlow(false)

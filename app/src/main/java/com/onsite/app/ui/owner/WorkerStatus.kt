@@ -1,6 +1,5 @@
 package com.onsite.app.ui.owner
 
-import com.onsite.app.core.ShiftWindow
 import com.onsite.app.data.local.SiteEntity
 import com.onsite.app.data.local.WorkerEntity
 import com.onsite.app.geo.GeofenceMath
@@ -14,7 +13,6 @@ data class WorkerStatus(
     val reason: String,
     /** Signed: negative = inside site, positive = outside; null if unknown. */
     val signedDistanceM: Double?,
-    val onShift: Boolean,
     val offline: Boolean,
     /** 1 = L1 (site), 2 = L2, 3 = L3, 4 = beyond; null if the site has no layers or no fix. */
     val layer: Int? = null,
@@ -28,7 +26,6 @@ object WorkerStatusCalculator {
     const val LOW_BATTERY = 15
 
     fun compute(worker: WorkerEntity, site: SiteEntity?, now: Long, offlineThresholdMin: Int): WorkerStatus {
-        val onShift = site?.let { ShiftWindow.siteActive(it.shiftStartMin, it.shiftEndMin, now) } ?: false
         val eval = if (site != null && worker.lastLat != null && worker.lastLng != null)
             runCatching { site.evaluate(worker.lastLat, worker.lastLng) }.getOrNull() else null
         val signed = eval?.signedDistanceM
@@ -40,13 +37,12 @@ object WorkerStatusCalculator {
         val layer = if (site != null && worker.lastLat != null && worker.lastLng != null)
             site.layerOf(worker.lastLat, worker.lastLng) else null
 
-        fun s(dot: Dot, reason: String) = WorkerStatus(worker, site, dot, reason, signed, onShift, offline, layer)
+        fun s(dot: Dot, reason: String) = WorkerStatus(worker, site, dot, reason, signed, offline, layer)
 
         return when {
             worker.deviceUid == null -> s(Dot.GREY, "Not paired yet")
             site == null -> s(Dot.GREY, "No site assigned")
             worker.lastUpdate == null -> s(Dot.GREY, "Waiting for first update")
-            !onShift -> s(Dot.GREY, "Off shift")
             offline -> s(Dot.RED, "Offline for ${formatAge(ageMin!!)}")
             worker.gpsEnabled == false -> s(Dot.RED, "Location turned off")
             eval?.status == GeofenceMath.Status.OUTSIDE && layer == 2 -> s(Dot.AMBER, "In L2 zone")

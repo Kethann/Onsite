@@ -135,6 +135,11 @@ class SecurePrefs(context: Context) {
         get() = prefs.getLong(K_LAST_SAMPLE, 0L)
         set(v) = prefs.edit { putLong(K_LAST_SAMPLE, v) }
 
+    /** Newest owner "live location" request this phone has already acted on. */
+    var lastLocateHandledAt: Long
+        get() = prefs.getLong("locate_handled_at", 0L)
+        set(v) = prefs.edit { putLong("locate_handled_at", v) }
+
     var lastZoneStatus: String?
         get() = prefs.getString(K_LAST_ZONE, null)
         set(v) = prefs.edit { putString(K_LAST_ZONE, v) }

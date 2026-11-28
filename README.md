@@ -44,6 +44,24 @@ export ONSITE_KEYSTORE=/path/release.jks ONSITE_KEYSTORE_PASSWORD=… ONSITE_KEY
 ```
 The in-app updater can only install APKs signed with the same key as the installed app.
 
+## Publishing an update (automated)
+```bash
+./scripts/release.sh 1.1.0 "What changed"            # build -> GitHub Release -> Firebase appConfig/latest
+./scripts/release.sh 1.1.0 "What changed" --dry-run  # preview only
+```
+Needs, once: the release keystore env vars above, `GOOGLE_APPLICATION_CREDENTIALS` (Firebase service-account JSON, kept
+outside git), and `gh auth login`. It refuses to run with uncommitted changes, never lowers the live `versionCode`, and
+only updates Firebase after the APK link is confirmed downloadable. Phones self-update within ~15 minutes.
+
+### Even simpler: push a tag, GitHub does it all
+```bash
+git tag -a v1.1.0 -m "What changed" && git push origin main v1.1.0
+```
+`.github/workflows/release.yml` builds the signed APK, publishes the release and updates Firebase. One-time secrets
+(GitHub repo -> Settings -> Secrets and variables -> Actions, or `gh secret set NAME`):
+`GOOGLE_SERVICES_JSON` (base64 of app/google-services.json), `ONSITE_KEYSTORE_BASE64` (base64 of release.jks),
+`ONSITE_KEYSTORE_PASSWORD`, `ONSITE_KEY_ALIAS`, `ONSITE_KEY_PASSWORD`, `FIREBASE_SERVICE_ACCOUNT` (the service-account JSON).
+
 ## How it works
 | Concern | Where |
 |---|---|

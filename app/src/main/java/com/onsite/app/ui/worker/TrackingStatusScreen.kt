@@ -46,7 +46,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.onsite.app.core.AppGraph
-import com.onsite.app.core.ShiftWindow
 import com.onsite.app.tracking.LocationProvider
 import com.onsite.app.tracking.TrackingService
 import com.onsite.app.ui.common.MinTouch
@@ -105,13 +104,6 @@ fun TrackingStatusScreen(vm: WorkerViewModel, onSupervisorAccess: () -> Unit) {
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(20.dp)) {
                 Text("Site: ${site?.name ?: "Not assigned yet"}", style = MaterialTheme.typography.titleMedium)
-                if (ShiftWindow.ENABLED) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "Shift: ${site?.let { ShiftWindow.formatRange(it.shiftStartMin, it.shiftEndMin) } ?: "—"}",
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                }
             }
         }
 

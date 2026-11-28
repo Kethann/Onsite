@@ -91,6 +91,7 @@ fun SettingsScreen(vm: OwnerViewModel, onSignedOut: () -> Unit) {
         Spacer(Modifier.height(12.dp))
         AlertPopupSettings(vm)
         Spacer(Modifier.height(12.dp))
+        ActionPinCard()
         BatteryGuideCard()
         Spacer(Modifier.height(12.dp))
         Card(Modifier.fillMaxWidth()) {

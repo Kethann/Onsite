@@ -23,6 +23,7 @@ enum class AlertType(val label: String, val severity: AlertSeverity, val smsElig
     LAYER_2("Entered L2 zone", AlertSeverity.WARNING, false),
     LAYER_3("Entered L3 zone", AlertSeverity.WARNING, false),
     BEYOND_LAYERS("Went beyond L3 zone", AlertSeverity.CRITICAL, true),
+    MASS_MOVEMENT("Possible escape: several workers left together", AlertSeverity.CRITICAL, false),
     GPS_DISABLED("Location turned off", AlertSeverity.CRITICAL, true),
     GPS_ENABLED("Location turned back on", AlertSeverity.INFO, false),
     PERMISSION_REVOKED("Location permission removed", AlertSeverity.CRITICAL, true),

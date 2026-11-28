@@ -11,3 +11,9 @@ app/google-services.json
 *.jks
 *.keystore
 .kotlin/
+
+# release scripts
+scripts/node_modules/
+scripts/package-lock.json
+*firebase-adminsdk*.json
+*service-account*.json
