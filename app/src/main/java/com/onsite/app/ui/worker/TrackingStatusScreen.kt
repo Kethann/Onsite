@@ -74,7 +74,7 @@ fun TrackingStatusScreen(vm: WorkerViewModel, onSupervisorAccess: () -> Unit) {
     }
 
     val unpaired = prefs.unpairedRemotely
-    val perms = rememberPermissionState(PermissionHub.worker)
+    val perms = rememberPermissionState(PermissionHub.workerRunning)
 
     Box(Modifier.fillMaxSize()) {
     Column(

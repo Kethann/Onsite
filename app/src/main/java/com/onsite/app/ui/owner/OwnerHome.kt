@@ -35,6 +35,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -60,6 +62,22 @@ private val tabs = listOf(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OwnerHome(openAlerts: Boolean, onSignedOut: () -> Unit, vm: OwnerViewModel = viewModel()) {
+    // First page for an owner: check everything and allow it in one go; skipped when everything is already allowed.
+    val gatePerms = com.onsite.app.ui.common.rememberPermissionState(com.onsite.app.core.PermissionHub.owner)
+    var gateSeen by remember { mutableStateOf(com.onsite.app.core.AppGraph.prefs.ownerPermissionsSeen) }
+    if (!gatePerms.allGranted && !gateSeen) {
+        com.onsite.app.ui.common.StepScreen(
+            icon = Icons.Filled.Notifications,
+            title = "Allow what OnSite needs",
+            body = "Tap \"Allow everything\" and follow the pop-ups, so alerts reach you even when the app is closed.",
+            primaryLabel = if (gatePerms.running) "Working… follow the pop-ups" else "Allow everything",
+            onPrimary = { if (!gatePerms.running) gatePerms.fixAll() },
+            secondaryLabel = "Skip for now",
+            onSecondary = { com.onsite.app.core.AppGraph.prefs.ownerPermissionsSeen = true; gateSeen = true },
+            extra = { com.onsite.app.ui.common.PermissionChecklist(gatePerms) },
+        )
+        return
+    }
     val nav = rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route.orEmpty()

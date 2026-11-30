@@ -192,6 +192,14 @@ class SecurePrefs(context: Context) {
         get() = prefs.getLong(K_PENDING_AT, 0L)
         set(v) = prefs.edit { putLong(K_PENDING_AT, v) }
 
+    /** The one-page "allow everything" screen has been shown (so optional leftovers don't keep asking). */
+    var permissionsPageSeen: Boolean
+        get() = prefs.getBoolean(K_PERMS_SEEN, false)
+        set(v) { prefs.edit { putBoolean(K_PERMS_SEEN, v) }; bump() }
+    var ownerPermissionsSeen: Boolean
+        get() = prefs.getBoolean(K_OWNER_PERMS_SEEN, false)
+        set(v) { prefs.edit { putBoolean(K_OWNER_PERMS_SEEN, v) }; bump() }
+
     var lastUpdatesOk: Boolean
         get() = prefs.getBoolean(K_LAST_UPDATES, true)
         set(v) = prefs.edit { putBoolean(K_LAST_UPDATES, v) }
@@ -321,6 +329,8 @@ class SecurePrefs(context: Context) {
         private const val K_DELIVERED = "delivered_alert_ids"
         private const val K_PENDING_STATE = "pending_state"
         private const val K_PENDING_AT = "pending_state_at"
+        private const val K_PERMS_SEEN = "perms_page_seen"
+        private const val K_OWNER_PERMS_SEEN = "owner_perms_page_seen"
         private const val K_LAST_UPDATES = "last_updates_ok"
         private const val K_LAST_BATT_EXEMPT = "last_batt_exempt"
         private const val K_DISMISSED_UPDATE = "dismissed_update"

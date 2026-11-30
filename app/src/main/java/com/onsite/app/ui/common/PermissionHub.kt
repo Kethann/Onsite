@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.LocationOn
@@ -143,6 +144,7 @@ fun rememberPermissionState(perms: List<AppPermission>): PermissionState {
                 if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS) else openScreen(notificationSettingsIntent(context))
             }
             if (AppPermission.SMS in fresh) add(Manifest.permission.SEND_SMS)
+            if (AppPermission.CAMERA in fresh) add(Manifest.permission.CAMERA)
         }
         markAsked(*fresh.toTypedArray())
         if (names.isNotEmpty()) batch.launch(names.toTypedArray())
@@ -150,7 +152,7 @@ fun rememberPermissionState(perms: List<AppPermission>): PermissionState {
 
     fun fix(p: AppPermission) {
         when (p) {
-            AppPermission.LOCATION, AppPermission.NOTIFICATIONS, AppPermission.SMS -> requestBasics(listOf(p))
+            AppPermission.LOCATION, AppPermission.NOTIFICATIONS, AppPermission.SMS, AppPermission.CAMERA -> requestBasics(listOf(p))
             AppPermission.BACKGROUND_LOCATION -> when {
                 !granted(AppPermission.LOCATION) -> requestBasics(listOf(AppPermission.LOCATION))
                 asked(p) || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q -> openScreen(appDetailsIntent(context))
@@ -184,7 +186,7 @@ fun rememberPermissionState(perms: List<AppPermission>): PermissionState {
         val tried = triedCsv.split(',')
         val next = items.firstOrNull { !it.granted && it.perm.name !in tried }?.perm
         if (next == null) { running = false; return@LaunchedEffect }
-        val basics = setOf(AppPermission.LOCATION, AppPermission.NOTIFICATIONS, AppPermission.SMS)
+        val basics = setOf(AppPermission.LOCATION, AppPermission.NOTIFICATIONS, AppPermission.SMS, AppPermission.CAMERA)
         if (next in basics) {
             // Location + notifications + SMS in one go: the system chains its own pop-ups.
             val group = items.filter { !it.granted && it.perm in basics && it.perm.name !in tried }.map { it.perm }
@@ -205,7 +207,7 @@ fun rememberPermissionState(perms: List<AppPermission>): PermissionState {
         openPage = { p ->
             openScreen(
                 when (p) {
-                    AppPermission.LOCATION, AppPermission.BACKGROUND_LOCATION, AppPermission.SMS -> appDetailsIntent(context)
+                    AppPermission.LOCATION, AppPermission.BACKGROUND_LOCATION, AppPermission.SMS, AppPermission.CAMERA -> appDetailsIntent(context)
                     AppPermission.GPS -> Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
                     AppPermission.NOTIFICATIONS -> notificationSettingsIntent(context)
                     AppPermission.BATTERY -> Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
@@ -232,6 +234,7 @@ private fun AppPermission.icon(): ImageVector = when (this) {
     AppPermission.UPDATES -> Icons.Filled.SystemUpdate
     AppPermission.ADMIN -> Icons.Filled.AdminPanelSettings
     AppPermission.SMS -> Icons.Filled.Sms
+    AppPermission.CAMERA -> Icons.Filled.CameraAlt
 }
 
 /**

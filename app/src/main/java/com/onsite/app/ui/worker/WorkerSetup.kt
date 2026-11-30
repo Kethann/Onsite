@@ -42,19 +42,20 @@ fun WorkerSetupFlow(vm: WorkerViewModel, onFinished: () -> Unit, onBack: () -> U
     val step = remember(perms.items, prefsVersion) {
         when {
             prefs.consentAcceptedAt == 0L -> Step.CONSENT
+            // First page: check everything and allow it in one go. Skipped when everything is already allowed.
+            !perms.requiredGranted || (!perms.allGranted && !prefs.permissionsPageSeen) -> Step.PERMISSIONS
             !prefs.isPaired -> Step.PAIRING
-            !perms.requiredGranted -> Step.PERMISSIONS
             !prefs.hasPin -> Step.PIN
             else -> Step.DONE
         }
     }
-    val total = 2
+    val total = 3
     fun label(n: Int) = "Step $n of $total"
 
     when (step) {
         Step.CONSENT -> ConsentScreen(onAccept = { prefs.consentAcceptedAt = System.currentTimeMillis() }, onBack = onBack)
 
-        Step.PAIRING -> PairingScreen(vm, step = "Link this phone", onPaired = { })
+        Step.PAIRING -> PairingScreen(vm, step = label(2), onPaired = { })
 
         Step.PERMISSIONS -> StepScreen(
             icon = Icons.Filled.AdminPanelSettings, step = label(1),
@@ -65,13 +66,16 @@ fun WorkerSetupFlow(vm: WorkerViewModel, onFinished: () -> Unit, onBack: () -> U
                 "so battery use stays low.",
             primaryLabel = if (perms.running) "Working… follow the pop-ups" else "Allow everything",
             onPrimary = { if (!perms.running) perms.fixAll() },
+            // Everything that is required is allowed; the rest is optional, so it can be skipped.
+            secondaryLabel = if (perms.requiredGranted) "Continue without the rest" else null,
+            onSecondary = { prefs.permissionsPageSeen = true },
             extra = { PermissionChecklist(perms) },
         )
 
         Step.PIN -> {
             val saving by vm.pinSaving.collectAsState()
             val pinError by vm.pinError.collectAsState()
-            SetPinScreen(step = label(2), saving = saving, serverError = pinError, onSet = { vm.savePin(it) })
+            SetPinScreen(step = label(3), saving = saving, serverError = pinError, onSet = { vm.savePin(it) })
         }
 
         Step.DONE -> LaunchedEffect(Unit) {

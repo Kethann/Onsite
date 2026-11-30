@@ -25,6 +25,7 @@ enum class AppPermission(val title: String, val why: String, val required: Boole
     BATTERY("Run in background", "Stops the phone from pausing OnSite to save battery.", false),
     UPDATES("Automatic updates", "Lets OnSite update itself quietly.", true),
     ADMIN("Device protection", "Stops OnSite being uninstalled by accident.", true),
+    CAMERA("Camera", "Lets you scan the QR code that links this phone.", false),
     SMS("Emergency text alerts", "Optional. Texts your supervisor if there is no mobile data.", false),
 }
 
@@ -34,8 +35,11 @@ object PermissionHub {
     val worker: List<AppPermission> = listOf(
         AppPermission.LOCATION, AppPermission.BACKGROUND_LOCATION, AppPermission.GPS,
         AppPermission.BATTERY, AppPermission.UPDATES,
-        AppPermission.ADMIN, AppPermission.SMS,
+        AppPermission.ADMIN, AppPermission.CAMERA, AppPermission.SMS,
     )
+
+    /** What matters once a worker phone is set up (the camera was only for scanning the link QR). */
+    val workerRunning: List<AppPermission> = worker.filter { it != AppPermission.CAMERA }
 
     /** The owner phone only needs alerts to arrive and updates to install. */
     val owner: List<AppPermission> = listOf(
@@ -46,6 +50,7 @@ object PermissionHub {
     fun isApplicable(context: Context, p: AppPermission): Boolean = when (p) {
         AppPermission.BACKGROUND_LOCATION -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
         AppPermission.SMS -> context.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)
+        AppPermission.CAMERA -> context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
         else -> true
     }
 
@@ -61,6 +66,7 @@ object PermissionHub {
         AppPermission.UPDATES -> UpdateChecker.canInstall(context)
         AppPermission.ADMIN -> OnSiteDeviceAdminReceiver.isActive(context)
         AppPermission.SMS -> has(context, Manifest.permission.SEND_SMS)
+        AppPermission.CAMERA -> has(context, Manifest.permission.CAMERA)
     }
 
     /** The owner can also switch off just the alert channel in system settings; then nothing would pop up. */
