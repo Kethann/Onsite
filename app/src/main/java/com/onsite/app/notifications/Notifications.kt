@@ -29,8 +29,6 @@ object Notifications {
     const val CH_OWNER_WATCH = "owner_watch"
     const val OWNER_WATCH_ID = 1002
     const val CH_UPDATES = "updates"
-    const val CH_WORKER_NOTICE = "worker_notice"
-    const val CH_WORKER_NOTICE_INFO = "worker_notice_info"
     const val TRACKING_ID = 1001
     const val EXTRA_OPEN_ALERTS = "open_alerts"
 
@@ -68,18 +66,6 @@ object Notifications {
         val updates = NotificationChannel(CH_UPDATES, "App updates", NotificationManager.IMPORTANCE_DEFAULT)
         nm.deleteNotificationChannel(CH_OWNER_ALERTS_OLD)
         nm.createNotificationChannels(listOf(tracking, updates))
-        // Worker phone: notices that tell the worker what is happening (leaving the site, location off, low battery…).
-        if (AppGraph.prefs.role != Role.OWNER) {
-            nm.createNotificationChannels(listOf(
-                NotificationChannel(CH_WORKER_NOTICE, "Important notices", NotificationManager.IMPORTANCE_HIGH).apply {
-                    description = "Leaving the site area, location turned off, low battery, no internet"
-                    enableVibration(true)
-                },
-                NotificationChannel(CH_WORKER_NOTICE_INFO, "Status notices", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                    description = "Back on site, location back on, phone restarted"
-                },
-            ))
-        }
         // Supervisor alert channels only exist on the owner's phone.
         val ownerChannels = listOf(critical, warning, info, watch)
         if (AppGraph.prefs.role == Role.OWNER) nm.createNotificationChannels(ownerChannels)
@@ -121,46 +107,6 @@ object Notifications {
             .setPriority(NotificationCompat.PRIORITY_MIN)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .build()
-    }
-
-    /**
-     * Tells the worker, in plain words, about the same events the supervisor is told about.
-     * Same text goes out as the alert, so there are no surprises. Skipped types: phone switched off
-     * (can't show) and supervisor-only ones.
-     */
-    fun showWorkerNotice(context: Context, type: com.onsite.app.data.local.AlertType, detail: String?) {
-        if (AppGraph.prefs.role != Role.WORKER || !canPost(context)) return
-        val (title, text) = when (type) {
-            com.onsite.app.data.local.AlertType.ZONE_EXIT -> "You have left the work site" to "Please return to the site. Your supervisor has been told."
-            com.onsite.app.data.local.AlertType.ZONE_ENTER -> "Back on site" to "Thanks. Your supervisor can see you are back."
-            com.onsite.app.data.local.AlertType.LAYER_2 -> "You left the green zone" to "You are in the amber zone. Please head back to the site."
-            com.onsite.app.data.local.AlertType.LAYER_3 -> "You are entering the red zone" to "Return to the site now. Your supervisor has been told."
-            com.onsite.app.data.local.AlertType.BEYOND_LAYERS -> "You crossed the red line" to "Your supervisor can now see your live location. Please return immediately."
-            com.onsite.app.data.local.AlertType.GPS_DISABLED -> "Location is turned off" to "Turn it back on so OnSite can work. Your supervisor has been told."
-            com.onsite.app.data.local.AlertType.GPS_ENABLED -> "Location is back on" to "Thank you."
-            com.onsite.app.data.local.AlertType.PERMISSION_REVOKED -> "Location permission was removed" to "Open OnSite and tap \"Fix everything\"."
-            com.onsite.app.data.local.AlertType.ADMIN_DISABLED -> "Device protection was turned off" to "Open OnSite and tap \"Fix everything\"."
-            com.onsite.app.data.local.AlertType.DEVICE_REBOOTED -> "Phone restarted" to "OnSite is running again."
-            com.onsite.app.data.local.AlertType.BATTERY_LOW, com.onsite.app.data.local.AlertType.BATTERY_CRITICAL ->
-                "Battery is low${detail?.let { " ($it)" } ?: ""}" to "Please charge your phone."
-            com.onsite.app.data.local.AlertType.DEVICE_OFFLINE -> "No internet connection" to "Connect to Wi-Fi or mobile data."
-            else -> return
-        }
-        val important = type.severity != AlertSeverity.INFO
-        val open = PendingIntent.getActivity(
-            context, 3, Intent(context, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val n = NotificationCompat.Builder(context, if (important) CH_WORKER_NOTICE else CH_WORKER_NOTICE_INFO)
-            .setSmallIcon(R.drawable.ic_stat_onsite)
-            .setContentTitle(title)
-            .setContentText(text)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
-            .setContentIntent(open)
-            .setAutoCancel(true)
-            .setPriority(if (important) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
-            .build()
-        runCatching { NotificationManagerCompat.from(context).notify(2000 + type.ordinal, n) }
     }
 
     fun canPost(context: Context): Boolean =
