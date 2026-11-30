@@ -86,10 +86,17 @@ class TrackingService : LifecycleService() {
         when (intent?.action) {
             ACTION_TICK -> lifecycleScope.launch { sampleIfDue(force = false) }
             ACTION_SAMPLE_NOW -> lifecycleScope.launch { sampleIfDue(force = true) }
+            ACTION_BORDER -> {
+                prefs.borderLiveUntil = System.currentTimeMillis() + BORDER_LIVE_HOLD_MS
+                loopJob?.cancel()
+                loopJob = lifecycleScope.launch { loop() }
+                lifecycleScope.launch { sampleIfDue(force = true) }
+            }
         }
         if (loopJob?.isActive != true) loopJob = lifecycleScope.launch { loop() }
         watchLiveRequests()
         startSoftWatch()
+        if (intent?.action != ACTION_TICK) GeofenceManager.sync(this) // (re)arm the border rings; not on every 10-min tick
         HeartbeatScheduler.schedule(this, currentIntervalMs())
         // START_STICKY: if the OS kills us for memory, it recreates the service.
         return START_STICKY
@@ -319,6 +326,9 @@ class TrackingService : LifecycleService() {
         )
         val layer = site?.layerOf(fix.lat, fix.lng)
         if (layer != null) handleLayerTransition(layer, eval, fix) else handleZoneTransition(zone, eval, fix)
+        if (isLive() && DeviceStatus.hasInternet(this)) {
+            runCatching { com.onsite.app.sync.OutboxFlusher.flush() } // live: the owner should see each point now
+        }
         SyncScheduler.requestImmediate(this)
     }
 
@@ -417,6 +427,8 @@ class TrackingService : LifecycleService() {
         const val ACTION_START = "${BuildConfig.APPLICATION_ID}.START"
         const val ACTION_TICK = "${BuildConfig.APPLICATION_ID}.TICK"
         const val ACTION_SAMPLE_NOW = "${BuildConfig.APPLICATION_ID}.SAMPLE_NOW"
+        /** Sent by [GeofenceReceiver] when the worker reaches the site border. */
+        const val ACTION_BORDER = "${BuildConfig.APPLICATION_ID}.BORDER"
 
         const val NORMAL_INTERVAL_MIN = 10
         const val LOW_BATTERY_INTERVAL_MIN = 20

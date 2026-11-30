@@ -73,37 +73,8 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             return
         }
 
-        // 1) Alerts first — they're the time-critical ones.
-        while (true) {
-            val batch = outbox.pendingAlerts(BATCH)
-            if (batch.isEmpty()) break
-            outbox.bumpAlertAttempts(batch.map { it.id })
-            withTimeout(COMMIT_TIMEOUT_MS) {
-                fs.batch().apply {
-                    batch.forEach { set(Paths.alerts(fs, ownerId).document(it.id), Mappers.alertToMap(it), SetOptions.merge()) }
-                }.commit().await()
-            }
-            outbox.markAlertsSynced(batch.map { it.id })
-        }
-
-        // 2) Location fixes, oldest first; the newest one also updates the worker's live status.
-        while (true) {
-            val batch = outbox.pendingLocations(BATCH)
-            if (batch.isEmpty()) break
-            outbox.bumpLocationAttempts(batch.map { it.id })
-            val newest = batch.maxBy { it.recordedAt }
-            withTimeout(COMMIT_TIMEOUT_MS) {
-                fs.batch().apply {
-                    // Movement history is only kept near the border or outside it. Fixes well inside the green
-                    // zone still refresh the worker's live status below, but are not stored as trail points.
-                    batch.filter { isTrailPoint(it) }.forEach {
-                        set(Paths.locations(fs, ownerId, workerId).document(it.id), Mappers.locationToMap(it))
-                    }
-                    update(Paths.workers(fs, ownerId).document(workerId), liveStatus(newest))
-                }.commit().await()
-            }
-            outbox.markLocationsSynced(batch.map { it.id }, System.currentTimeMillis())
-        }
+        // 1) + 2) Alerts first, then location fixes (shared with the instant send from the tracking service).
+        OutboxFlusher.flush()
 
         // 3) Heartbeat even with no new fix (e.g. off shift) so the owner sees the device is alive.
         withTimeout(COMMIT_TIMEOUT_MS) {
@@ -120,21 +91,6 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         outbox.pruneSyncedLocations(cutoff)
         outbox.pruneSyncedAlerts(cutoff)
     }
-
-    private fun isTrailPoint(e: LocationEventEntity): Boolean =
-        e.zoneStatus != com.onsite.app.data.local.ZoneStatus.INSIDE ||
-            (e.distanceToBoundaryM ?: 0.0) <= TrackingService.NEAR_BORDER_M
-
-    private fun liveStatus(e: LocationEventEntity): Map<String, Any?> = mapOf(
-        "lastLat" to e.lat,
-        "lastLng" to e.lng,
-        "lastAccuracy" to e.accuracyM.toDouble(),
-        "lastBattery" to e.battery,
-        "charging" to e.charging,
-        "lastStatus" to e.zoneStatus.name,
-        "lastDistanceM" to e.distanceToBoundaryM,
-        "lastUpdate" to e.recordedAt,
-    )
 
     private fun heartbeat(): Map<String, Any?> {
         val ctx = applicationContext

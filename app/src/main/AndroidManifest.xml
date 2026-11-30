@@ -101,6 +101,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".tracking.GeofenceReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".tracking.HeartbeatReceiver"
             android:exported="false" />
 

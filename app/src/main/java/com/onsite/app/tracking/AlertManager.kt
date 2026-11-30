@@ -48,7 +48,11 @@ object AlertManager {
                 if (SmsAlertSender.sendIfNoData(context, alert)) AppGraph.db.outboxDao().markSmsSent(alert.id)
             }.onFailure { L.w("SMS fallback failed", it) }
         }
-        SyncScheduler.requestImmediate(context)
+        // Send straight away from here: waiting for the background job can take minutes on an idle phone.
+        if (com.onsite.app.core.DeviceStatus.hasInternet(context)) {
+            runCatching { com.onsite.app.sync.OutboxFlusher.flush() }.onFailure { L.w("instant alert send failed; background job will retry", it) }
+        }
+        SyncScheduler.requestImmediate(context) // safety net / retry
         return alert
     }
 }

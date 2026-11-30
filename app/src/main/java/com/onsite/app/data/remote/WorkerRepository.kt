@@ -107,6 +107,8 @@ class WorkerRepository(
             val siteDoc = Paths.sites(fs, ownerId).document(sid).get(Source.SERVER).await()
             Mappers.siteFromDoc(ownerId, siteDoc)?.let { db.siteDao().upsert(it) }
         }
+        // The site may have changed: re-arm the border rings around it.
+        runCatching { com.onsite.app.tracking.GeofenceManager.sync(com.onsite.app.core.AppGraph.appContext) }
         runCatching {
             val cfg = Paths.deviceConfig(fs, ownerId).get(Source.SERVER).await()
             cfg.getString("smsNumber")?.let { prefs.smsNumber = it }
