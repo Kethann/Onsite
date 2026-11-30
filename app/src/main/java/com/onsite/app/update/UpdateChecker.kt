@@ -41,6 +41,12 @@ object UpdateChecker {
         }.onFailure { L.w("update check failed", it) }.getOrNull()
     }
 
+    /** The newest published versionCode (whatever this build is), or null if it can't be read. */
+    suspend fun latestVersionCode(): Int? {
+        val fs = FirebaseProvider.db() ?: return null
+        return runCatching { Paths.appConfig(fs).get(Source.SERVER).await().getLong("versionCode")?.toInt() }.getOrNull()
+    }
+
     /** Downloads into cache/updates/ (exposed via FileProvider). Reports 0..1 progress. */
     suspend fun download(context: Context, info: UpdateInfo, onProgress: (Float) -> Unit): File =
         withContext(Dispatchers.IO) {

@@ -100,7 +100,18 @@ fun UpdatePrompt() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val state by UpdateController.state.collectAsState()
-    LaunchedEffect(Unit) { UpdateController.autoUpdateOrPrompt(context) }
+    LaunchedEffect(Unit) {
+        val prefs = AppGraph.prefs
+        if (prefs.role == com.onsite.app.core.Role.WORKER && prefs.isPaired) {
+            runCatching { AppGraph.workerRepository.refreshFromServer() } // picks up the owner's "please update" ask
+        }
+        if (prefs.updatePushAt > prefs.updatePushHandledAt) {
+            prefs.updatePushHandledAt = prefs.updatePushAt
+            // The owner asked: show the pop-up now, even if "Later" was tapped before.
+            if (UpdateController.checkNow(respectDismissed = false)) return@LaunchedEffect
+        }
+        UpdateController.autoUpdateOrPrompt(context)
+    }
 
     when (val s = state) {
         UpdateController.State.None -> Unit

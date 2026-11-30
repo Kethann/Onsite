@@ -157,6 +157,14 @@ class OwnerRepository(
         ids.forEach { Paths.workers(fs, uid).document(it).update("locateRequestAt", now).await() }
     }
 
+    /** Next time the worker opens OnSite it shows the "Update available" pop-up, even if it was dismissed before. */
+    suspend fun askToUpdate(workerId: String) {
+        if (isDemo) return
+        val fs = FirebaseProvider.requireDb()
+        val uid = ownerId ?: return
+        Paths.workers(fs, uid).document(workerId).update("updatePushAt", System.currentTimeMillis()).await()
+    }
+
     data class TrailPoint(val lat: Double, val lng: Double, val at: Long)
 
     /** Where a worker went since [sinceMs], oldest first (only near-border and outside points are stored). */
@@ -299,8 +307,8 @@ class OwnerRepository(
             val key = "${w.id}:$last"
             if (ageMin < limit || key in done) continue
             fresh += AlertEventEntity(
-                id = "silent-${w.id}-$last", ownerId = uid, workerId = w.id, workerName = w.name, siteId = w.siteId,
-                type = AlertType.WORKER_SILENT, severity = AlertType.WORKER_SILENT.severity,
+                id = "offline-${w.id}-$last", ownerId = uid, workerId = w.id, workerName = w.name, siteId = w.siteId,
+                type = AlertType.DEVICE_OFFLINE, severity = AlertType.DEVICE_OFFLINE.severity,
                 message = "${w.name}: no signal for ${if (ageMin < 120) "$ageMin min" else "${ageMin / 60} h"}. " +
                     "The phone may be off, out of signal or the app was stopped.",
                 createdAt = now, lat = w.lastLat, lng = w.lastLng,

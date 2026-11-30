@@ -67,6 +67,7 @@ private const val SEARCH_THRESHOLD = 6
 fun OverviewScreen(vm: OwnerViewModel, onWorkerClick: (String) -> Unit, onAddWorker: () -> Unit) {
     val statuses by vm.statuses.collectAsState()
     val refreshing by vm.refreshing.collectAsState()
+    val latest by vm.latestVersion.collectAsState()
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(Filter.ALL) }
 
@@ -119,7 +120,10 @@ fun OverviewScreen(vm: OwnerViewModel, onWorkerClick: (String) -> Unit, onAddWor
                     Text("No workers match", style = MaterialTheme.typography.bodyLarge)
                 }
             }
-            items(list, key = { it.worker.id }) { s -> WorkerCard(s, onClick = { onWorkerClick(s.worker.id) }) }
+            items(list, key = { it.worker.id }) { s ->
+                val pending = latest != null && s.worker.deviceUid != null && (s.worker.appVersion ?: Int.MAX_VALUE) < latest!!
+                WorkerCard(s, updatePending = pending, onClick = { onWorkerClick(s.worker.id) })
+            }
         }
     }
 }
@@ -143,7 +147,7 @@ private fun SummaryRow(all: List<WorkerStatus>) {
 }
 
 @Composable
-fun WorkerCard(s: WorkerStatus, onClick: () -> Unit) {
+fun WorkerCard(s: WorkerStatus, updatePending: Boolean = false, onClick: () -> Unit) {
     val w = s.worker
     Card(Modifier.fillMaxWidth().heightIn(min = 72.dp).clickable(onClick = onClick)) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -157,8 +161,9 @@ fun WorkerCard(s: WorkerStatus, onClick: () -> Unit) {
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    "Updated ${relativeTime(w.lastUpdate).lowercase()}",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    "Updated ${relativeTime(w.lastUpdate).lowercase()}" + if (updatePending) " · App update pending" else "",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (updatePending) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             Column(horizontalAlignment = Alignment.End) {

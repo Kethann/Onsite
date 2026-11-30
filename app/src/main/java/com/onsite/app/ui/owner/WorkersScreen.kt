@@ -208,6 +208,30 @@ fun WorkerDetailScreen(vm: OwnerViewModel, workerId: String, onRemoved: () -> Un
         Spacer(Modifier.height(16.dp))
 
         if (w.deviceUid != null) {
+            val latest by vm.latestVersion.collectAsState()
+            val outdated = latest != null && w.appVersion != null && w.appVersion < latest!!
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("App version", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        when {
+                            w.appVersion == null -> "Not reported yet"
+                            outdated -> "Update pending: this phone has not updated yet."
+                            else -> "Up to date"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (outdated) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (outdated) OutlinedButton(
+                        onClick = { vm.askToUpdate(w) },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = MinTouch),
+                    ) { Text("Ask to update (pop-up when they open OnSite)") }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+        }
+
+        if (w.deviceUid != null) {
             var pin by remember(w.id) { mutableStateOf<String?>(null) }
             var loaded by remember(w.id) { mutableStateOf(false) }
             var show by remember(w.id) { mutableStateOf(false) }

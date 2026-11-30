@@ -100,6 +100,7 @@ class WorkerRepository(
         val worker = Mappers.workerFromDoc(ownerId, workerDoc) ?: return true
         prefs.workerName = worker.name
         prefs.siteId = worker.siteId
+        prefs.updatePushAt = workerDoc.getLong("updatePushAt") ?: 0L
         db.workerDao().upsert(worker)
 
         worker.siteId?.let { sid ->

@@ -33,7 +33,6 @@ enum class AlertType(val label: String, val severity: AlertSeverity, val smsElig
     BATTERY_LOW("Battery low", AlertSeverity.WARNING, false),
     BATTERY_CRITICAL("Battery critical", AlertSeverity.CRITICAL, false),
     DEVICE_OFFLINE("Device offline", AlertSeverity.WARNING, false),
-    WORKER_SILENT("No signal from phone", AlertSeverity.WARNING, false),
     LOCATION_UNAVAILABLE("Can't get a location (weak signal or GPS fault)", AlertSeverity.WARNING, false),
     MOCK_LOCATION("Fake location detected", AlertSeverity.CRITICAL, false),
     SETUP_DONE("Phone set up, tracking started", AlertSeverity.INFO, false),

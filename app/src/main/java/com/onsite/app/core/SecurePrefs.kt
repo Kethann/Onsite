@@ -171,6 +171,14 @@ class SecurePrefs(context: Context) {
         get() = prefs.getLong(K_BORDER_LIVE, 0L)
         set(v) = prefs.edit { putLong(K_BORDER_LIVE, v) }
 
+    /** Owner asked this phone to show the update pop-up (server time) / the last ask we already acted on. */
+    var updatePushAt: Long
+        get() = prefs.getLong(K_UPDATE_PUSH, 0L)
+        set(v) = prefs.edit { putLong(K_UPDATE_PUSH, v) }
+    var updatePushHandledAt: Long
+        get() = prefs.getLong(K_UPDATE_PUSH_DONE, 0L)
+        set(v) = prefs.edit { putLong(K_UPDATE_PUSH_DONE, v) }
+
     var lastUpdatesOk: Boolean
         get() = prefs.getBoolean(K_LAST_UPDATES, true)
         set(v) = prefs.edit { putBoolean(K_LAST_UPDATES, v) }
@@ -295,6 +303,8 @@ class SecurePrefs(context: Context) {
         private const val K_SILENT = "silent_alerted"
         private const val K_LIVE_UNTIL = "live_until"
         private const val K_BORDER_LIVE = "border_live_until"
+        private const val K_UPDATE_PUSH = "update_push_at"
+        private const val K_UPDATE_PUSH_DONE = "update_push_done"
         private const val K_LAST_UPDATES = "last_updates_ok"
         private const val K_LAST_BATT_EXEMPT = "last_batt_exempt"
         private const val K_DISMISSED_UPDATE = "dismissed_update"

@@ -60,6 +60,7 @@ class OwnerViewModel(app: Application) : AndroidViewModel(app) {
     val email get() = repo.ownerEmail
 
     init {
+        loadLatestVersion()
         repo.startSync(viewModelScope)
         viewModelScope.launch { repo.loadDeviceConfig().let { offlineThreshold.value = it.offlineThresholdMin } }
         // Owner-side offline detection → one alert per offline episode (deterministic id).
@@ -94,6 +95,11 @@ class OwnerViewModel(app: Application) : AndroidViewModel(app) {
             _messages.emit(e.message ?: "Something went wrong")
         }
     }
+
+    /** Newest published app version, to spot worker phones that haven't updated yet. */
+    val latestVersion = MutableStateFlow<Int?>(null)
+    fun loadLatestVersion() { viewModelScope.launch { latestVersion.value = com.onsite.app.update.UpdateChecker.latestVersionCode() } }
+    fun askToUpdate(w: WorkerEntity) = launchAction("Done. They will see an update pop-up the next time they open OnSite.") { repo.askToUpdate(w.id) }
 
     fun refresh() = viewModelScope.launch {
         _refreshing.value = true
