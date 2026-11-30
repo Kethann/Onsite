@@ -337,8 +337,26 @@ class TrackingService : LifecycleService() {
      * is a warning notification that names the layers crossed, going beyond the outermost
      * layer is critical (SMS-eligible), and coming back into L1 reports a return. Moving inwards between outer layers is silent.
      */
+    /**
+     * Stops alert spam when a worker stands right on a border (GPS wobble flips inside/outside).
+     * A precise fix (25 m or better) is trusted at once; a less precise one must be seen twice in a row
+     * (within 15 min) before the change counts. Live mode near the border takes a fix every 30 s, so that
+     * second fix arrives quickly.
+     */
+    private fun changeConfirmed(newState: String, accuracyM: Float): Boolean {
+        val now = System.currentTimeMillis()
+        if (accuracyM <= PRECISE_FIX_M) { prefs.pendingState = ""; return true }
+        if (prefs.pendingState == newState && now - prefs.pendingStateAt <= PENDING_WINDOW_MS) {
+            prefs.pendingState = ""; return true
+        }
+        prefs.pendingState = newState; prefs.pendingStateAt = now
+        return false
+    }
+
     private suspend fun handleLayerTransition(layer: Int, eval: GeofenceMath.Evaluation?, fix: Fix) {
         val previous = prefs.lastLayer
+        if (previous != 0 && layer != previous && !changeConfirmed("L$layer", fix.accuracyM)) return
+        if (layer == previous) prefs.pendingState = ""
         prefs.lastLayer = layer
         prefs.lastZoneStatus = eval?.status?.toZone()?.name
         if (previous == 0 || previous == layer) return
@@ -356,6 +374,10 @@ class TrackingService : LifecycleService() {
 
     private suspend fun handleZoneTransition(zone: ZoneStatus, eval: GeofenceMath.Evaluation?, fix: Fix) {
         val previous = prefs.lastZoneStatus?.let { runCatching { ZoneStatus.valueOf(it) }.getOrNull() }
+        // Crossing the border (in or out) on a less precise fix must be seen twice in a row before it counts.
+        if (previous != null && previous != ZoneStatus.UNKNOWN && zone != ZoneStatus.UNKNOWN && zone != previous &&
+            (zone == ZoneStatus.OUTSIDE || previous == ZoneStatus.OUTSIDE) && !changeConfirmed(zone.name, fix.accuracyM)) return
+        if (zone == previous) prefs.pendingState = ""
         prefs.lastLayer = 0
         prefs.lastZoneStatus = zone.name
         if (zone == ZoneStatus.UNKNOWN || previous == null || previous == ZoneStatus.UNKNOWN) return
@@ -445,6 +467,8 @@ class TrackingService : LifecycleService() {
         const val LIVE_LOW_BATTERY_MS = 2 * 60_000L
         const val LIVE_REQUEST_MAX_AGE_MS = 15 * 60_000L
         private const val DUE_TOLERANCE_MS = 30_000L
+        private const val PRECISE_FIX_M = 25f
+        private const val PENDING_WINDOW_MS = 15 * 60_000L
         private const val NO_FIX_ALERT_MS = 30 * 60_000L
 
         private val _running = MutableStateFlow(false)

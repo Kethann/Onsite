@@ -184,6 +184,14 @@ class SecurePrefs(context: Context) {
         get() = prefs.getStringSet(K_DELIVERED, emptySet()) ?: emptySet()
         set(v) = prefs.edit { putStringSet(K_DELIVERED, v.toList().takeLast(400).toSet()) }
 
+    /** A zone/layer change seen once on a less precise fix, waiting for the next fix to agree before an alert. */
+    var pendingState: String
+        get() = prefs.getString(K_PENDING_STATE, "") ?: ""
+        set(v) = prefs.edit { putString(K_PENDING_STATE, v) }
+    var pendingStateAt: Long
+        get() = prefs.getLong(K_PENDING_AT, 0L)
+        set(v) = prefs.edit { putLong(K_PENDING_AT, v) }
+
     var lastUpdatesOk: Boolean
         get() = prefs.getBoolean(K_LAST_UPDATES, true)
         set(v) = prefs.edit { putBoolean(K_LAST_UPDATES, v) }
@@ -311,6 +319,8 @@ class SecurePrefs(context: Context) {
         private const val K_UPDATE_PUSH = "update_push_at"
         private const val K_UPDATE_PUSH_DONE = "update_push_done"
         private const val K_DELIVERED = "delivered_alert_ids"
+        private const val K_PENDING_STATE = "pending_state"
+        private const val K_PENDING_AT = "pending_state_at"
         private const val K_LAST_UPDATES = "last_updates_ok"
         private const val K_LAST_BATT_EXEMPT = "last_batt_exempt"
         private const val K_DISMISSED_UPDATE = "dismissed_update"
