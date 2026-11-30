@@ -84,7 +84,11 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             val newest = batch.maxBy { it.recordedAt }
             withTimeout(COMMIT_TIMEOUT_MS) {
                 fs.batch().apply {
-                    batch.forEach { set(Paths.locations(fs, ownerId, workerId).document(it.id), Mappers.locationToMap(it)) }
+                    // Movement history is only kept near the border or outside it. Fixes well inside the green
+                    // zone still refresh the worker's live status below, but are not stored as trail points.
+                    batch.filter { isTrailPoint(it) }.forEach {
+                        set(Paths.locations(fs, ownerId, workerId).document(it.id), Mappers.locationToMap(it))
+                    }
                     update(Paths.workers(fs, ownerId).document(workerId), liveStatus(newest))
                 }.commit().await()
             }
@@ -106,6 +110,10 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         outbox.pruneSyncedLocations(cutoff)
         outbox.pruneSyncedAlerts(cutoff)
     }
+
+    private fun isTrailPoint(e: LocationEventEntity): Boolean =
+        e.zoneStatus != com.onsite.app.data.local.ZoneStatus.INSIDE ||
+            (e.distanceToBoundaryM ?: 0.0) <= TrackingService.NEAR_BORDER_M
 
     private fun liveStatus(e: LocationEventEntity): Map<String, Any?> = mapOf(
         "lastLat" to e.lat,

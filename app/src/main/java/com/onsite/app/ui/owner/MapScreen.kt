@@ -71,6 +71,16 @@ fun MapScreen(vm: OwnerViewModel, focusWorkerId: String?) {
     var selected by rememberSaveable(focusWorkerId) { mutableStateOf(focusWorkerId) }
     var focusId by rememberSaveable(focusWorkerId) { mutableStateOf(focusWorkerId) }
     var fitAll by remember { mutableIntStateOf(0) }
+    // Movement history of one worker: 0 = last hour, 1 = today, 2 = 7 days.
+    var historyFor by rememberSaveable { mutableStateOf<String?>(null) }
+    var range by rememberSaveable { mutableIntStateOf(1) }
+    var trail by remember { mutableStateOf<List<com.onsite.app.data.remote.OwnerRepository.TrailPoint>>(emptyList()) }
+    LaunchedEffect(historyFor, range) {
+        val id = historyFor
+        trail = if (id == null) emptyList() else vm.loadTrail(id, trailStart(range))
+    }
+    LaunchedEffect(selected) { if (historyFor != null && historyFor != selected) historyFor = null }
+    val trailPts = trail.map { GeoPoint(it.lat, it.lng) }
     // Opened from an alert (notification, pop-up or overview): ask that phone for a fresh fix straight away.
     // Silent on the worker's side. Pop-up already asks, so this mostly covers notification taps.
     var liveBase by remember { mutableStateOf<Pair<String, Long?>?>(null) } // workerId to lastUpdate when asked
@@ -85,8 +95,9 @@ fun MapScreen(vm: OwnerViewModel, focusWorkerId: String?) {
     val pins = located.map { MapPin(it.worker.id, GeoPoint(it.worker.lastLat!!, it.worker.lastLng!!), it.dot.hex()) }
     val focus = located.firstOrNull { it.worker.id == focusId }
 
-    val camera = remember(focus?.worker?.id, fitAll, sites.isNotEmpty(), pins.isNotEmpty()) {
-        if (focus != null && fitAll == 0) CameraTarget(listOf(GeoPoint(focus.worker.lastLat!!, focus.worker.lastLng!!)), key = "w${focus.worker.id}")
+    val camera = remember(focus?.worker?.id, fitAll, sites.isNotEmpty(), pins.isNotEmpty(), historyFor, range, trailPts.size) {
+        if (trailPts.isNotEmpty()) CameraTarget(trailPts, key = "trail$historyFor$range${trailPts.size}")
+        else if (focus != null && fitAll == 0) CameraTarget(listOf(GeoPoint(focus.worker.lastLat!!, focus.worker.lastLng!!)), key = "w${focus.worker.id}")
         else CameraTarget(sites.flatMap { it.ring() } + pins.map { it.point }, key = "all$fitAll${sites.isNotEmpty()}${pins.isNotEmpty()}")
     }
 
@@ -95,6 +106,7 @@ fun MapScreen(vm: OwnerViewModel, focusWorkerId: String?) {
             modifier = Modifier.fillMaxSize(),
             sites = siteOverlays(sites),
             pins = pins,
+            trail = trailPts,
             camera = camera,
             onPinClick = { selected = it },
             onMapClick = { selected = null },
@@ -196,6 +208,21 @@ fun MapScreen(vm: OwnerViewModel, focusWorkerId: String?) {
                         else -> ""
                     }
                     if (hint.isNotEmpty()) Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val showing = historyFor == sel.worker.id
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        androidx.compose.material3.TextButton(onClick = { historyFor = if (showing) null else sel.worker.id }) {
+                            Text(if (showing) "Hide history" else "Movement history")
+                        }
+                        if (showing) listOf("1 h", "Today", "7 days").forEachIndexed { i, l ->
+                            androidx.compose.material3.FilterChip(selected = range == i, onClick = { range = i }, label = { Text(l) })
+                        }
+                    }
+                    if (showing) Text(
+                        if (trail.isEmpty()) "No movement recorded in this period. Only points near or outside the site border are kept."
+                        else "${trail.size} points · ${java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale.getDefault()).format(java.util.Date(trail.first().at))}" +
+                            " to ${java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(trail.last().at))}",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         } else if (pins.isEmpty()) {
@@ -208,4 +235,13 @@ fun MapScreen(vm: OwnerViewModel, focusWorkerId: String?) {
             }
         }
     }
+}
+
+/** Start of the chosen history window (0 = last hour, 1 = today since midnight, 2 = last 7 days). */
+private fun trailStart(range: Int): Long = when (range) {
+    0 -> System.currentTimeMillis() - 60 * 60_000L
+    1 -> java.util.Calendar.getInstance().apply {
+        set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
+    }.timeInMillis
+    else -> System.currentTimeMillis() - 7 * 24 * 60 * 60_000L
 }

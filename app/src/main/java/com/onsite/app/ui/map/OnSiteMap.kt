@@ -92,6 +92,8 @@ fun OnSiteMap(
     /** Inner layers shown on top while drawing an outer one (L1 while drawing L2, L1 + L2 while drawing L3). */
     reference: List<MapSite> = emptyList(),
     pins: List<MapPin> = emptyList(),
+    /** A movement trail (oldest to newest) drawn as a line with a dot at each recorded point. */
+    trail: List<GeoPoint> = emptyList(),
     draftRing: List<GeoPoint> = emptyList(),
     draftVertices: List<GeoPoint> = emptyList(),
     draftColor: String = "#1B6B4E",
@@ -178,6 +180,10 @@ fun OnSiteMap(
     }
     LaunchedEffect(ready, reference) {
         ready?.second?.getSourceAs<GeoJsonSource>(SRC_REF)?.setGeoJson(sitesGeoJson(reference))
+    }
+    LaunchedEffect(ready, trail) {
+        val src = ready?.second ?: return@LaunchedEffect
+        src.getSourceAs<GeoJsonSource>(SRC_TRAIL)?.setGeoJson(trailJson(trail))
     }
     LaunchedEffect(ready, pins) {
         ready?.second?.getSourceAs<GeoJsonSource>(SRC_PINS)?.setGeoJson(pinsGeoJson(pins))
@@ -351,6 +357,7 @@ private fun addLayers(style: Style) {
     style.addSource(GeoJsonSource(SRC_DRAFT_PTS, EMPTY_FC))
     style.addSource(GeoJsonSource(SRC_PINS, EMPTY_FC))
     style.addSource(GeoJsonSource(SRC_REF, EMPTY_FC))
+    style.addSource(GeoJsonSource(SRC_TRAIL, EMPTY_FC))
     val color = Expression.toColor(Expression.get("color"))
     val isOuter = Expression.gt(Expression.get("layer"), Expression.literal(1))
     style.addLayer(FillLayer("sites-fill", SRC_SITES).withProperties(
@@ -374,6 +381,11 @@ private fun addLayers(style: Style) {
         PropertyFactory.fillColor(color), PropertyFactory.fillOpacity(0.15f)))
     style.addLayer(LineLayer("ref-line", SRC_REF).withProperties(
         PropertyFactory.lineColor(color), PropertyFactory.lineWidth(4f)))
+    style.addLayer(LineLayer("trail-line", SRC_TRAIL).withFilter(Expression.eq(Expression.geometryType(), Expression.literal("LineString"))).withProperties(
+        PropertyFactory.lineColor("#2D5DA8"), PropertyFactory.lineWidth(4f), PropertyFactory.lineOpacity(0.85f)))
+    style.addLayer(CircleLayer("trail-dots", SRC_TRAIL).withFilter(Expression.eq(Expression.geometryType(), Expression.literal("Point"))).withProperties(
+        PropertyFactory.circleRadius(4.5f), PropertyFactory.circleColor("#FFFFFF"),
+        PropertyFactory.circleStrokeColor("#2D5DA8"), PropertyFactory.circleStrokeWidth(2f)))
     style.addLayer(CircleLayer(LAYER_PINS, SRC_PINS).withProperties(
         PropertyFactory.circleRadius(9f), PropertyFactory.circleColor(color),
         PropertyFactory.circleStrokeColor("#FFFFFF"), PropertyFactory.circleStrokeWidth(2.5f)))
@@ -396,6 +408,13 @@ internal fun sitesGeoJson(sites: List<MapSite>): String = sites.filter { it.ring
         "\"geometry\":{\"type\":\"Polygon\",\"coordinates\":${ringJson(s.ring)}}}"
 }
 
+internal fun trailJson(trail: List<GeoPoint>): String {
+    if (trail.isEmpty()) return EMPTY_FC
+    val dots = trail.joinToString(",") { "{\"type\":\"Feature\",\"properties\":{},\"geometry\":{\"type\":\"Point\",\"coordinates\":${coord(it)}}}" }
+    val line = if (trail.size >= 2) "{\"type\":\"Feature\",\"properties\":{},\"geometry\":{\"type\":\"LineString\",\"coordinates\":[${trail.joinToString(",") { coord(it) }}]}}," else ""
+    return "{\"type\":\"FeatureCollection\",\"features\":[$line$dots]}"
+}
+
 internal fun pinsGeoJson(pins: List<MapPin>): String = pins.joinToString(
     ",", "{\"type\":\"FeatureCollection\",\"features\":[", "]}",
 ) { p ->
@@ -414,6 +433,7 @@ private const val SRC_PINS = "pins"
 private const val SRC_DRAFT = "draft"
 private const val SRC_DRAFT_PTS = "draft-pts"
 private const val SRC_REF = "reference"
+private const val SRC_TRAIL = "trail"
 private const val LAYER_PINS = "pins-layer"
 private const val EMPTY_FC = "{\"type\":\"FeatureCollection\",\"features\":[]}"
 /** Fallback view when there's nothing to frame (centre of India). */

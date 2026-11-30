@@ -157,6 +157,22 @@ class OwnerRepository(
         ids.forEach { Paths.workers(fs, uid).document(it).update("locateRequestAt", now).await() }
     }
 
+    data class TrailPoint(val lat: Double, val lng: Double, val at: Long)
+
+    /** Where a worker went since [sinceMs], oldest first (only near-border and outside points are stored). */
+    suspend fun trail(workerId: String, sinceMs: Long): List<TrailPoint> {
+        if (isDemo) return emptyList()
+        val fs = FirebaseProvider.requireDb()
+        val uid = ownerId ?: return emptyList()
+        return Paths.locations(fs, uid, workerId)
+            .whereGreaterThanOrEqualTo("recordedAt", sinceMs).orderBy("recordedAt", Query.Direction.ASCENDING)
+            .limit(1500).get().await().documents.mapNotNull {
+                val lat = it.getDouble("lat") ?: return@mapNotNull null
+                val lng = it.getDouble("lng") ?: return@mapNotNull null
+                TrailPoint(lat, lng, it.getLong("recordedAt") ?: return@mapNotNull null)
+            }
+    }
+
     /** Asks the worker's phone to report about every 30 s for [minutes] (it stops by itself afterwards). */
     suspend fun followLive(workerId: String, minutes: Int = 15) {
         if (isDemo) return
