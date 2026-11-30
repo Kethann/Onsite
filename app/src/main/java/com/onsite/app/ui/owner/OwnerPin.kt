@@ -3,6 +3,8 @@ package com.onsite.app.ui.owner
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import com.onsite.app.ui.common.MinTouch
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
@@ -104,7 +106,7 @@ fun ActionPinCard() {
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (saved) Text("PIN saved.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-            OutlinedButton(onClick = { open = true; saved = false }) { Text(if (hasPin) "Change PIN" else "Set PIN") }
+            OutlinedButton(onClick = { open = true; saved = false }, modifier = Modifier.fillMaxWidth().heightIn(min = MinTouch)) { Text(if (hasPin) "Change PIN" else "Set PIN") }
         }
     }
 

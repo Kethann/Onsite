@@ -1,5 +1,6 @@
 package com.onsite.app.ui.owner
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -63,15 +64,17 @@ fun SettingsScreen(vm: OwnerViewModel, onSignedOut: () -> Unit) {
         offline = cfg.offlineThresholdMin.toFloat()
     }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Account", style = MaterialTheme.typography.titleMedium)
                 Text(vm.email ?: "Signed in", style = MaterialTheme.typography.bodyMedium)
                 if (vm.isDemo) Text("Demo mode — data stays on this phone.", style = MaterialTheme.typography.bodySmall)
             }
         }
-        Spacer(Modifier.height(12.dp))
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp)) {
                 Text("SMS & offline", style = MaterialTheme.typography.titleMedium)
@@ -90,16 +93,13 @@ fun SettingsScreen(vm: OwnerViewModel, onSignedOut: () -> Unit) {
                 }
             }
         }
-        Spacer(Modifier.height(12.dp))
         AlertPopupSettings(vm)
-        Spacer(Modifier.height(12.dp))
         ActionPinCard()
-        Spacer(Modifier.height(12.dp))
         PermissionChecklist(rememberPermissionState(PermissionHub.owner))
-        Spacer(Modifier.height(12.dp))
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp)) {
                 Text("App", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(4.dp))
                 Text("Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", style = MaterialTheme.typography.bodyMedium)
                 updateMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 Spacer(Modifier.height(8.dp))

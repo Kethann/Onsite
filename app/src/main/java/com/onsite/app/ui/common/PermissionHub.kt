@@ -293,12 +293,12 @@ private fun PermissionRow(item: PermissionItem, onFix: () -> Unit, onOpen: () ->
             )
             Text(item.perm.why, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Column(horizontalAlignment = Alignment.End) {
+        Column(Modifier.width(116.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             if (!item.granted) {
-                if (item.perm.required) FilledTonalButton(onClick = onFix, modifier = Modifier.heightIn(min = MinTouch)) { Text("Allow") }
-                else OutlinedButton(onClick = onFix, modifier = Modifier.heightIn(min = MinTouch)) { Text("Allow") }
+                if (item.perm.required) FilledTonalButton(onClick = onFix, modifier = Modifier.fillMaxWidth().heightIn(min = MinTouch)) { Text("Allow") }
+                else OutlinedButton(onClick = onFix, modifier = Modifier.fillMaxWidth().heightIn(min = MinTouch)) { Text("Allow") }
             }
-            TextButton(onClick = onOpen) { Text("Open settings") }
+            TextButton(onClick = onOpen, modifier = Modifier.fillMaxWidth()) { Text("Open settings", style = MaterialTheme.typography.labelMedium) }
         }
     }
 }
