@@ -20,7 +20,9 @@ import com.onsite.app.data.local.AlertEventEntity
 import com.onsite.app.data.local.AlertSeverity
 
 object Notifications {
-    const val CH_TRACKING = "tracking"
+    /** Android insists on one notification while tracking runs; this channel keeps it as invisible as the system allows. */
+    const val CH_TRACKING = "tracking_hidden"
+    private const val CH_TRACKING_OLD = "tracking"
     /** Pre-v2 single owner channel; deleted on start (channel importance can't be changed in place). */
     private const val CH_OWNER_ALERTS_OLD = "owner_alerts"
     const val CH_OWNER_CRITICAL = "owner_critical"
@@ -36,12 +38,13 @@ object Notifications {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = context.getSystemService(NotificationManager::class.java)
         // Worker: quiet, non-alarming, no sound/vibration/heads-up.
-        val tracking = NotificationChannel(CH_TRACKING, "Tracking status", NotificationManager.IMPORTANCE_LOW).apply {
+        val tracking = NotificationChannel(CH_TRACKING, "Background service", NotificationManager.IMPORTANCE_MIN).apply {
             description = "Shows that OnSite is running during your shift"
             setSound(null, null)
             enableVibration(false)
             enableLights(false)
             setShowBadge(false)
+            lockscreenVisibility = Notification.VISIBILITY_SECRET
         }
         // Owner: one channel per severity so the supervisor can tune each in system settings.
         val critical = NotificationChannel(CH_OWNER_CRITICAL, "Critical worker alerts", NotificationManager.IMPORTANCE_HIGH).apply {
@@ -65,6 +68,7 @@ object Notifications {
         }
         val updates = NotificationChannel(CH_UPDATES, "App updates", NotificationManager.IMPORTANCE_DEFAULT)
         nm.deleteNotificationChannel(CH_OWNER_ALERTS_OLD)
+        nm.deleteNotificationChannel(CH_TRACKING_OLD)
         nm.createNotificationChannels(listOf(tracking, updates))
         // Supervisor alert channels only exist on the owner's phone.
         val ownerChannels = listOf(critical, warning, info, watch)
@@ -85,7 +89,8 @@ object Notifications {
             .setSilent(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .build()

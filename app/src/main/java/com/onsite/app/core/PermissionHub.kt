@@ -33,7 +33,7 @@ object PermissionHub {
     /** Everything a worker phone needs. */
     val worker: List<AppPermission> = listOf(
         AppPermission.LOCATION, AppPermission.BACKGROUND_LOCATION, AppPermission.GPS,
-        AppPermission.NOTIFICATIONS, AppPermission.BATTERY, AppPermission.UPDATES,
+        AppPermission.BATTERY, AppPermission.UPDATES,
         AppPermission.ADMIN, AppPermission.SMS,
     )
 
