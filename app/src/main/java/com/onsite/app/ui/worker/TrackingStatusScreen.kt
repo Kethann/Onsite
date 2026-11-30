@@ -46,6 +46,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.onsite.app.core.AppGraph
+import com.onsite.app.core.PermissionHub
+import com.onsite.app.ui.common.PermissionChecklist
+import com.onsite.app.ui.common.rememberPermissionState
 import com.onsite.app.tracking.LocationProvider
 import com.onsite.app.tracking.TrackingService
 import com.onsite.app.ui.common.MinTouch
@@ -63,7 +66,6 @@ fun TrackingStatusScreen(vm: WorkerViewModel, onSupervisorAccess: () -> Unit) {
     val site by vm.site.collectAsState()
     var tick by remember { mutableIntStateOf(0) }
     var showSignOut by remember { mutableStateOf(false) }
-    val loc = remember { LocationProvider(context) }
 
     LifecycleResumeEffect(Unit) {
         tick++
@@ -72,8 +74,7 @@ fun TrackingStatusScreen(vm: WorkerViewModel, onSupervisorAccess: () -> Unit) {
     }
 
     val unpaired = prefs.unpairedRemotely
-    val locationOff = remember(tick) { !loc.isLocationEnabled() }
-    val permMissing = remember(tick) { !loc.hasForegroundPermission() || !loc.hasBackgroundPermission() }
+    val perms = rememberPermissionState(PermissionHub.worker)
 
     Box(Modifier.fillMaxSize()) {
     Column(
@@ -107,32 +108,30 @@ fun TrackingStatusScreen(vm: WorkerViewModel, onSupervisorAccess: () -> Unit) {
             }
         }
 
-        if (locationOff || permMissing) {
+        if (!perms.allGranted) {
             Spacer(Modifier.height(24.dp))
             Card(
                 Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (perms.requiredMissing) MaterialTheme.colorScheme.errorContainer
+                    else MaterialTheme.colorScheme.secondaryContainer,
+                ),
             ) {
                 Column(Modifier.padding(16.dp)) {
-                    Icon(Icons.Filled.Warning, null, tint = MaterialTheme.colorScheme.onErrorContainer)
+                    Icon(Icons.Filled.Warning, null)
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        if (locationOff) "Location is turned off. Your supervisor has been notified. Please turn it back on."
-                        else "Location access must be set to \"Allow all the time\".",
-                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        (if (perms.requiredMissing) "Tracking may stop. Please allow: " else "Recommended: ") +
+                            perms.missing.joinToString { it.title } + ".",
                     )
                     Spacer(Modifier.height(12.dp))
-                    Button(
-                        onClick = {
-                            context.startActivity(
-                                if (locationOff) Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
-                                else Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
-                            )
-                        },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = MinTouch),
-                    ) { Text(if (locationOff) "Turn on location" else "Fix permission") }
+                    Button(onClick = perms.fixAll, enabled = !perms.running, modifier = Modifier.fillMaxWidth().heightIn(min = MinTouch)) {
+                        Text("Fix everything")
+                    }
                 }
             }
+            Spacer(Modifier.height(12.dp))
+            PermissionChecklist(perms, showVendorGuide = false)
         }
     }
 

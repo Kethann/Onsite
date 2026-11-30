@@ -32,7 +32,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.onsite.app.BuildConfig
 import com.onsite.app.ui.UpdateController
-import com.onsite.app.ui.common.BatteryGuideCard
+import com.onsite.app.core.PermissionHub
+import com.onsite.app.ui.common.PermissionChecklist
+import com.onsite.app.ui.common.rememberPermissionState
 import com.onsite.app.ui.common.MinTouch
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -92,7 +94,8 @@ fun SettingsScreen(vm: OwnerViewModel, onSignedOut: () -> Unit) {
         AlertPopupSettings(vm)
         Spacer(Modifier.height(12.dp))
         ActionPinCard()
-        BatteryGuideCard()
+        Spacer(Modifier.height(12.dp))
+        PermissionChecklist(rememberPermissionState(PermissionHub.owner))
         Spacer(Modifier.height(12.dp))
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp)) {

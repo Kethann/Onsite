@@ -73,14 +73,6 @@ class SecurePrefs(context: Context) {
         get() = prefs.getBoolean(K_SETUP_DONE, false)
         set(v) { prefs.edit { putBoolean(K_SETUP_DONE, v) }; bump() }
 
-    var batteryExplainerSeen: Boolean
-        get() = prefs.getBoolean(K_BATT_SEEN, false)
-        set(v) { prefs.edit { putBoolean(K_BATT_SEEN, v) }; bump() }
-
-    var smsStepDone: Boolean
-        get() = prefs.getBoolean(K_SMS_STEP, false)
-        set(v) { prefs.edit { putBoolean(K_SMS_STEP, v) }; bump() }
-
     /** Set by the server pull when the supervisor removed this worker. */
     var unpairedRemotely: Boolean
         get() = prefs.getBoolean(K_UNPAIRED, false)
@@ -233,8 +225,6 @@ class SecurePrefs(context: Context) {
         private const val K_SMS = "sms_number"
         private const val K_OFFLINE_MIN = "offline_min"
         private const val K_SETUP_DONE = "setup_done"
-        private const val K_BATT_SEEN = "battery_explainer_seen"
-        private const val K_SMS_STEP = "sms_step_done"
         private const val K_UNPAIRED = "unpaired_remotely"
         private const val K_PIN_SALT = "pin_salt"
         private const val K_PIN_HASH = "pin_hash"
