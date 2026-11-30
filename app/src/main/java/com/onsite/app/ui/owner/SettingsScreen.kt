@@ -96,6 +96,7 @@ fun SettingsScreen(vm: OwnerViewModel, onSignedOut: () -> Unit) {
         AlertPopupSettings(vm)
         ActionPinCard()
         PermissionChecklist(rememberPermissionState(PermissionHub.owner))
+        TestAlertCard()
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp)) {
                 Text("App", style = MaterialTheme.typography.titleMedium)
@@ -112,6 +113,41 @@ fun SettingsScreen(vm: OwnerViewModel, onSignedOut: () -> Unit) {
                     Text(if (vm.isDemo) "Exit demo" else "Sign out")
                 }
             }
+        }
+    }
+}
+
+/** Sends a sample critical alert to this phone, so the owner can check notifications really arrive. */
+@Composable
+private fun TestAlertCard() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var result by remember { mutableStateOf<String?>(null) }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Test notifications", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "Sends a sample alert to this phone. If you don't see it, allow Notifications above and set battery to Unrestricted.",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            result?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+            OutlinedButton(
+                onClick = {
+                    if (!com.onsite.app.notifications.Notifications.canPost(context)) {
+                        result = "Notifications are blocked for OnSite. Allow them above first."
+                    } else {
+                        val a = com.onsite.app.data.local.AlertEventEntity(
+                            id = "test-" + java.util.UUID.randomUUID(), ownerId = "", workerId = null, workerName = "Test worker", siteId = null,
+                            type = com.onsite.app.data.local.AlertType.ZONE_EXIT,
+                            severity = com.onsite.app.data.local.AlertType.ZONE_EXIT.severity,
+                            message = "Test worker: this is a test alert. Real alerts look like this.",
+                            createdAt = System.currentTimeMillis(),
+                        )
+                        com.onsite.app.notifications.Notifications.showOwnerAlert(context, a)
+                        result = "Test alert sent. Check your notifications."
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().heightIn(min = MinTouch),
+            ) { Text("Send test alert") }
         }
     }
 }
