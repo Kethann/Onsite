@@ -49,13 +49,15 @@ jobs:
           ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease \
             -PversionCode=${{ steps.v.outputs.code }} -PversionName=${{ steps.v.outputs.name }}
           cp app/build/outputs/apk/release/app-universal-release.apk "OnSite-${{ steps.v.outputs.name }}.apk"
+          # Fixed-name copy so the install link/QR never changes between versions.
+          cp app/build/outputs/apk/release/app-universal-release.apk OnSite.apk
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           NOTES: ${{ steps.v.outputs.notes }}
         run: |
-          gh release create "$GITHUB_REF_NAME" "OnSite-${{ steps.v.outputs.name }}.apk" \
+          gh release create "$GITHUB_REF_NAME" "OnSite-${{ steps.v.outputs.name }}.apk" OnSite.apk \
             --title "OnSite ${{ steps.v.outputs.name }}" --notes "$NOTES"
 
       - name: Check the download link works
