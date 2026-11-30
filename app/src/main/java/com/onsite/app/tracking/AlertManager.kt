@@ -42,6 +42,7 @@ object AlertManager {
         )
         AppGraph.db.outboxDao().enqueueAlert(alert)
         L.i("Alert queued: ${alert.type} ${alert.message}")
+        com.onsite.app.notifications.Notifications.showWorkerNotice(context, type, detail)
 
         if (type.smsEligible) {
             runCatching {
