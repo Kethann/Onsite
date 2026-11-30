@@ -59,6 +59,10 @@ class OwnerViewModel(app: Application) : AndroidViewModel(app) {
     val isDemo get() = repo.isDemo
     val email get() = repo.ownerEmail
 
+    // Declared before init: init runs top to bottom, so a property declared later would still be null there.
+    /** Newest published app version, to spot worker phones that haven't updated yet. */
+    val latestVersion = MutableStateFlow<Int?>(null)
+
     init {
         loadLatestVersion()
         repo.startSync(viewModelScope)
@@ -96,8 +100,6 @@ class OwnerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Newest published app version, to spot worker phones that haven't updated yet. */
-    val latestVersion = MutableStateFlow<Int?>(null)
     fun loadLatestVersion() { viewModelScope.launch { latestVersion.value = com.onsite.app.update.UpdateChecker.latestVersionCode() } }
     fun askToUpdate(w: WorkerEntity) = launchAction("Done. They will see an update pop-up the next time they open OnSite.") { repo.askToUpdate(w.id) }
 
