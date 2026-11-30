@@ -78,6 +78,8 @@ fun RoleChoiceScreen(onOwner: () -> Unit, onWorker: () -> Unit, onDemo: () -> Un
 
         Spacer(Modifier.height(32.dp))
         TextButton(onClick = onDemo, modifier = Modifier.heightIn(min = MinTouch)) { Text("Explore demo dashboard") }
+        Spacer(Modifier.height(24.dp))
+        Text("Version ${com.onsite.app.BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

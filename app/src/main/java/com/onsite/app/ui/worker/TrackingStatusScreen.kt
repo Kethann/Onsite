@@ -139,6 +139,12 @@ fun TrackingStatusScreen(vm: WorkerViewModel, onSupervisorAccess: () -> Unit) {
         }
     }
 
+    Text(
+        "OnSite ${com.onsite.app.BuildConfig.VERSION_NAME}",
+        modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp),
+        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+
     // Visible exit for supervisors only: nothing happens without the PIN.
     TextButton(
         onClick = { showSignOut = true },
