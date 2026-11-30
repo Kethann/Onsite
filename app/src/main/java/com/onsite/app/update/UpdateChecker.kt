@@ -65,7 +65,7 @@ object UpdateChecker {
                 if (code != 200) error("Download failed: HTTP $code")
                 break
             }
-            val total = conn.contentLengthLong
+            val total = conn.contentLength.toLong() // (getContentLengthLong needs Android 7)
             conn.inputStream.use { input ->
                 out.outputStream().use { output ->
                     val buf = ByteArray(64 * 1024)
