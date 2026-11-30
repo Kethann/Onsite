@@ -166,6 +166,11 @@ class SecurePrefs(context: Context) {
         get() = prefs.getLong(K_LIVE_UNTIL, 0L)
         set(v) = prefs.edit { putLong(K_LIVE_UNTIL, v) }
 
+    /** Live reporting because the worker is near / at the site border (separate from the owner's "follow live"). */
+    var borderLiveUntil: Long
+        get() = prefs.getLong(K_BORDER_LIVE, 0L)
+        set(v) = prefs.edit { putLong(K_BORDER_LIVE, v) }
+
     var lastUpdatesOk: Boolean
         get() = prefs.getBoolean(K_LAST_UPDATES, true)
         set(v) = prefs.edit { putBoolean(K_LAST_UPDATES, v) }
@@ -289,6 +294,7 @@ class SecurePrefs(context: Context) {
         private const val K_FIX_MOCK = "fix_mock"
         private const val K_SILENT = "silent_alerted"
         private const val K_LIVE_UNTIL = "live_until"
+        private const val K_BORDER_LIVE = "border_live_until"
         private const val K_LAST_UPDATES = "last_updates_ok"
         private const val K_LAST_BATT_EXEMPT = "last_batt_exempt"
         private const val K_DISMISSED_UPDATE = "dismissed_update"

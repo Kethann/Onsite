@@ -89,6 +89,7 @@ class TrackingService : LifecycleService() {
         }
         if (loopJob?.isActive != true) loopJob = lifecycleScope.launch { loop() }
         watchLiveRequests()
+        startSoftWatch()
         HeartbeatScheduler.schedule(this, currentIntervalMs())
         // START_STICKY: if the OS kills us for memory, it recreates the service.
         return START_STICKY
@@ -97,6 +98,7 @@ class TrackingService : LifecycleService() {
     override fun onDestroy() {
         runCatching { unregisterReceiver(providerReceiver) }
         locateListener?.remove(); locateListener = null
+        stopSoftWatch()
         _running.value = false
         L.w("TrackingService destroyed")
         super.onDestroy()
@@ -173,6 +175,53 @@ class TrackingService : LifecycleService() {
             }
     }
 
+    /**
+     * "Soft" watch: the phone quietly follows its position with cheap, low-power updates (about every 2 min,
+     * only when it has moved 40 m or more). The moment it gets near the site border, or crosses it, we don't
+     * wait for the 10-minute check: we take a precise fix at once, send it to the owner, and stay in live mode
+     * (a fix about every 30 s) until the worker is well away from the border again.
+     */
+    private var softCallback: com.google.android.gms.location.LocationCallback? = null
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun startSoftWatch() {
+        if (softCallback != null || !locations.hasPlayServices || !locations.hasForegroundPermission()) return
+        val req = com.google.android.gms.location.LocationRequest.Builder(
+            com.google.android.gms.location.Priority.PRIORITY_BALANCED_POWER_ACCURACY, SOFT_INTERVAL_MS,
+        ).setMinUpdateDistanceMeters(SOFT_MIN_DISTANCE_M).setMinUpdateIntervalMillis(SOFT_INTERVAL_MS / 2).build()
+        val cb = object : com.google.android.gms.location.LocationCallback() {
+            override fun onLocationResult(result: com.google.android.gms.location.LocationResult) {
+                result.lastLocation?.let { loc -> lifecycleScope.launch { onSoftFix(loc.latitude, loc.longitude) } }
+            }
+        }
+        softCallback = cb
+        runCatching {
+            com.google.android.gms.location.LocationServices.getFusedLocationProviderClient(this)
+                .requestLocationUpdates(req, cb, android.os.Looper.getMainLooper())
+        }.onFailure { L.w("soft watch failed", it); softCallback = null }
+    }
+
+    private fun stopSoftWatch() {
+        val cb = softCallback ?: return
+        softCallback = null
+        runCatching { com.google.android.gms.location.LocationServices.getFusedLocationProviderClient(this).removeLocationUpdates(cb) }
+    }
+
+    private suspend fun onSoftFix(lat: Double, lng: Double) {
+        val site = prefs.siteId?.let { AppGraph.db.siteDao().get(it) } ?: return
+        val eval = site.evaluate(lat, lng)
+        if (eval.distanceToBoundaryM > NEAR_BORDER_M) return
+        val now = System.currentTimeMillis()
+        val wasLive = now < prefs.borderLiveUntil
+        prefs.borderLiveUntil = now + BORDER_LIVE_HOLD_MS
+        if (!wasLive) {
+            L.i("Near the site border: going live")
+            loopJob?.cancel()
+            loopJob = lifecycleScope.launch { loop() }
+            sampleIfDue(force = true)
+        }
+    }
+
     private fun statusText(): String = "OnSite is active."
 
     private suspend fun loop() {
@@ -189,7 +238,7 @@ class TrackingService : LifecycleService() {
      * so we take a fix about every 30 s (every 2 min if the battery is nearly flat) until they are back inside.
      */
     private fun isLive(): Boolean =
-        System.currentTimeMillis() < prefs.liveUntil ||
+        System.currentTimeMillis() < maxOf(prefs.liveUntil, prefs.borderLiveUntil) ||
             prefs.lastLayer >= 4 || (prefs.lastLayer == 0 && prefs.lastZoneStatus == ZoneStatus.OUTSIDE.name)
 
     fun currentIntervalMs(): Long {
@@ -245,6 +294,7 @@ class TrackingService : LifecycleService() {
             if (fix.mock) AlertManager.raise(this, AlertType.MOCK_LOCATION, "A fake-location app is active", fix.lat, fix.lng)
         }
         val eval = site?.evaluate(fix.lat, fix.lng)
+        if (eval != null && eval.distanceToBoundaryM <= NEAR_BORDER_M) prefs.borderLiveUntil = now + BORDER_LIVE_HOLD_MS
         val zone = eval?.status?.toZone() ?: ZoneStatus.UNKNOWN
 
         outbox.enqueueLocation(
@@ -366,6 +416,11 @@ class TrackingService : LifecycleService() {
         const val BATTERY_LOW = 20
         const val BATTERY_CRITICAL = 10
         const val LIVE_INTERVAL_MS = 30_000L
+        const val SOFT_INTERVAL_MS = 2 * 60_000L
+        const val SOFT_MIN_DISTANCE_M = 40f
+        /** Within this many metres of the site border (inside or outside) counts as "at the border". */
+        const val NEAR_BORDER_M = 100.0
+        const val BORDER_LIVE_HOLD_MS = 2 * 60_000L
         const val MAX_FOLLOW_MS = 30 * 60_000L
         const val LIVE_LOW_BATTERY_MS = 2 * 60_000L
         const val LIVE_REQUEST_MAX_AGE_MS = 15 * 60_000L
