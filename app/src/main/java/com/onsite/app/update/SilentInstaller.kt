@@ -39,8 +39,6 @@ object SilentInstaller {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
             }
-            // Android 14+: ask to be the "update owner" so later updates from us are not second-guessed by the system.
-            if (Build.VERSION.SDK_INT >= 34) setRequestUpdateOwnership(true)
         }
         val sessionId = pi.createSession(params)
         pi.openSession(sessionId).use { session ->
