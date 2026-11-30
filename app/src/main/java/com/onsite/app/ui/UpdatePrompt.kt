@@ -62,6 +62,15 @@ object UpdateController {
     suspend fun autoUpdate(context: Context) {
         val info = UpdateChecker.check() ?: return
         if (!UpdateChecker.canInstall(context)) { L.w("autoUpdate: install permission not granted, skipping"); return }
+        // Save battery and data: not on a nearly flat phone, and not more than once every 6 h per version
+        // (so an install that keeps failing can't re-download the APK every 15 minutes).
+        val prefs = AppGraph.prefs
+        val battery = com.onsite.app.core.DeviceStatus.battery(context)
+        if (!battery.charging && battery.percent < 25) { L.i("autoUpdate: battery low, later"); return }
+        val now = System.currentTimeMillis()
+        if (prefs.updateAttemptVersion == info.versionCode && now - prefs.updateAttemptAt < 6 * 60 * 60_000L) return
+        prefs.updateAttemptVersion = info.versionCode
+        prefs.updateAttemptAt = now
         val apk = try { UpdateChecker.download(context, info) { } } catch (e: Exception) { L.w("autoUpdate download failed", e); return }
         if (SilentInstaller.silentSupported()) SilentInstaller.install(context, apk)
         else UpdateChecker.install(context, apk) // API < 31: OS shows its one confirm screen

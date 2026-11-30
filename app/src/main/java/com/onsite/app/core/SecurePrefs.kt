@@ -202,6 +202,14 @@ class SecurePrefs(context: Context) {
         get() = prefs.getInt(K_DISMISSED_UPDATE, 0)
         set(v) = prefs.edit { putInt(K_DISMISSED_UPDATE, v) }
 
+    /** Last background self-update attempt (version + time): stops a failing install re-downloading every 15 min. */
+    var updateAttemptVersion: Int
+        get() = prefs.getInt(K_UPDATE_TRY_V, 0)
+        set(v) = prefs.edit { putInt(K_UPDATE_TRY_V, v) }
+    var updateAttemptAt: Long
+        get() = prefs.getLong(K_UPDATE_TRY_AT, 0L)
+        set(v) = prefs.edit { putLong(K_UPDATE_TRY_AT, v) }
+
     /** Wipes pairing + tracking state (used by authorised unpair). Keeps nothing. */
     fun clearAll() {
         prefs.edit(commit = true) { clear() }
@@ -248,6 +256,8 @@ class SecurePrefs(context: Context) {
         private const val K_SMS_AT = "sms_at_"
         private const val K_OWNER_NOTIFIED = "owner_notified_at"
         private const val K_DISMISSED_UPDATE = "dismissed_update"
+        private const val K_UPDATE_TRY_V = "update_try_version"
+        private const val K_UPDATE_TRY_AT = "update_try_at"
 
         private fun open(context: Context): SharedPreferences {
             fun create(): SharedPreferences {

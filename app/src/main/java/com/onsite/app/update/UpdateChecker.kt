@@ -20,9 +20,10 @@ import java.net.URL
 
 /**
  * Checks `appConfig/latest` { versionCode, apkUrl, notes } in Firestore. If
- * newer than this build, downloads the APK (Firebase Storage / GitHub
- * Releases download URL) and hands it to the system installer — the user
- * always confirms; nothing installs silently.
+ * newer than this build, downloads the APK (GitHub Releases) and installs it:
+ * silently on Android 12+ once "install unknown apps" is allowed (see SilentInstaller),
+ * otherwise through the system confirm screen. Phones with a 64-bit CPU download the
+ * smaller per-CPU APK (`apkUrlArm64`) instead of the all-in-one one.
  */
 object UpdateChecker {
 
@@ -33,7 +34,8 @@ object UpdateChecker {
         return runCatching {
             val d = Paths.appConfig(fs).get(Source.SERVER).await()
             val code = d.getLong("versionCode")?.toInt() ?: return null
-            val url = d.getString("apkUrl") ?: return null
+            val is64 = Build.SUPPORTED_ABIS.firstOrNull() == "arm64-v8a"
+            val url = (if (is64) d.getString("apkUrlArm64") else null) ?: d.getString("apkUrl") ?: return null
             if (code <= BuildConfig.VERSION_CODE || !url.startsWith("https://")) return null
             UpdateInfo(code, d.getString("versionName") ?: "v$code", url, d.getString("notes").orEmpty())
         }.onFailure { L.w("update check failed", it) }.getOrNull()

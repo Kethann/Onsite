@@ -173,7 +173,7 @@ class TrackingService : LifecycleService() {
         }
     }
 
-    fun currentIntervalMs(): Long = intervalMinutes(DeviceStatus.battery(this).percent, DeviceStatus.battery(this).charging) * 60_000L
+    fun currentIntervalMs(): Long = DeviceStatus.battery(this).let { intervalMinutes(it.percent, it.charging) } * 60_000L
 
     internal suspend fun sampleIfDue(force: Boolean) = sampleLock.withLock {
         val now = System.currentTimeMillis()
