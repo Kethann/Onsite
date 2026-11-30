@@ -34,9 +34,11 @@ service cloud.firestore {
 
       match /sites/{siteId} {
         allow read: if isOwner(ownerId) || isPairedDevice(ownerId);
-        allow write: if isOwner(ownerId)
+        // Validation only applies to saves: a delete has no request.resource, so it needs its own rule.
+        allow create, update: if isOwner(ownerId)
           && request.resource.data.name is string
           && request.resource.data.type in ['CIRCLE', 'POLYGON'];
+        allow delete: if isOwner(ownerId);
       }
 
       match /devices/{deviceUid} {

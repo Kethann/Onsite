@@ -264,10 +264,20 @@ class OwnerRepository(
         return s
     }
 
+    /** Deletes the site on the server first (so a refused delete never leaves the phone out of step), and
+     *  unassigns its workers so their phones stop checking against a site that no longer exists. */
     suspend fun deleteSite(siteId: String) {
         val uid = ownerId ?: return
+        val assigned = db.workerDao().all().filter { it.siteId == siteId }
+        if (!isDemo) {
+            val fs = FirebaseProvider.requireDb()
+            fs.batch().apply {
+                assigned.forEach { update(Paths.workers(fs, uid).document(it.id), mapOf("siteId" to null)) }
+                delete(Paths.sites(fs, uid).document(siteId))
+            }.commit().await()
+        }
+        if (assigned.isNotEmpty()) db.workerDao().upsertAll(assigned.map { it.copy(siteId = null) })
         db.siteDao().delete(siteId)
-        if (!isDemo) Paths.sites(FirebaseProvider.requireDb(), uid).document(siteId).delete().await()
     }
 
     // ---------------- workers ----------------
