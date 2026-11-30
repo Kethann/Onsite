@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ZoomOutMap
@@ -68,6 +69,7 @@ fun MapScreen(vm: OwnerViewModel, focusWorkerId: String?) {
     val statuses by vm.statuses.collectAsState()
     val sites by vm.sites.collectAsState()
     var selected by rememberSaveable(focusWorkerId) { mutableStateOf(focusWorkerId) }
+    var focusId by rememberSaveable(focusWorkerId) { mutableStateOf(focusWorkerId) }
     var fitAll by remember { mutableIntStateOf(0) }
     // Opened from an alert (notification, pop-up or overview): ask that phone for a fresh fix straight away.
     // Silent on the worker's side. Pop-up already asks, so this mostly covers notification taps.
@@ -81,7 +83,7 @@ fun MapScreen(vm: OwnerViewModel, focusWorkerId: String?) {
 
     val located = statuses.orEmpty().filter { it.worker.lastLat != null && it.worker.lastLng != null }
     val pins = located.map { MapPin(it.worker.id, GeoPoint(it.worker.lastLat!!, it.worker.lastLng!!), it.dot.hex()) }
-    val focus = located.firstOrNull { it.worker.id == focusWorkerId }
+    val focus = located.firstOrNull { it.worker.id == focusId }
 
     val camera = remember(focus?.worker?.id, fitAll, sites.isNotEmpty(), pins.isNotEmpty()) {
         if (focus != null && fitAll == 0) CameraTarget(listOf(GeoPoint(focus.worker.lastLat!!, focus.worker.lastLng!!)), key = "w${focus.worker.id}")
@@ -107,20 +109,39 @@ fun MapScreen(vm: OwnerViewModel, focusWorkerId: String?) {
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)),
         ) {
             Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                listOf(Dot.GREEN to "On site", Dot.AMBER to "Near", Dot.RED to "Out/offline").forEach { (d, l) ->
+                listOf(Dot.GREEN to "OK", Dot.AMBER to "Attention", Dot.RED to "Out/offline").forEach { (d, l) ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         StatusDot(d.color(), l, size = 10); Spacer(Modifier.width(4.dp))
                         Text(l, style = MaterialTheme.typography.labelSmall)
                     }
                 }
                 if (sites.any { it.hasLayers }) {
-                    listOf(L2_COLOR to "L2", L3_COLOR to "L3").forEach { (c, l) ->
+                    listOf(L2_COLOR to "Amber zone", L3_COLOR to "Red line").forEach { (c, l) ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.size(width = 14.dp, height = 3.dp).background(Color(android.graphics.Color.parseColor(c))))
                             Spacer(Modifier.width(4.dp))
                             Text(l, style = MaterialTheme.typography.labelSmall)
                         }
                     }
+                }
+            }
+        }
+
+        // Find a worker in one tap: chips sorted by who needs attention first.
+        val list = statuses.orEmpty().filter { it.worker.deviceUid != null }
+        if (list.isNotEmpty()) {
+            androidx.compose.foundation.lazy.LazyRow(
+                Modifier.align(Alignment.TopStart).padding(top = 64.dp, start = 12.dp, end = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(list.size) { i ->
+                    val w = list[i]
+                    androidx.compose.material3.FilterChip(
+                        selected = selected == w.worker.id,
+                        onClick = { selected = w.worker.id; focusId = w.worker.id; fitAll = 0 },
+                        label = { Text(w.worker.name) },
+                        leadingIcon = { StatusDot(w.dot.color(), w.reason, size = 10) },
+                    )
                 }
             }
         }
@@ -133,6 +154,10 @@ fun MapScreen(vm: OwnerViewModel, focusWorkerId: String?) {
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(sel.worker.name, style = MaterialTheme.typography.titleMedium)
+                        if (sel.beyondRed) Text(
+                            "LIVE: crossed the red line, updating about every 30 seconds",
+                            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error,
+                        )
                         Text("${sel.reason} · ${distanceLabel(sel.signedDistanceM)}", style = MaterialTheme.typography.bodyMedium)
                         Text(
                             listOfNotNull(
@@ -163,7 +188,7 @@ fun MapScreen(vm: OwnerViewModel, focusWorkerId: String?) {
         } else if (pins.isEmpty()) {
             Card(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(12.dp)) {
                 Text(
-                    if (sites.isEmpty()) "No sites yet. Add one from the Sites (pin) button at the top."
+                    if (sites.isEmpty()) "No sites yet. Add one from the Sites tab."
                     else "No worker locations yet. Pins appear after a paired phone sends its first update.",
                     Modifier.padding(16.dp),
                 )

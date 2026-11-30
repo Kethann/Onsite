@@ -173,11 +173,23 @@ class TrackingService : LifecycleService() {
         }
     }
 
-    fun currentIntervalMs(): Long = DeviceStatus.battery(this).let { intervalMinutes(it.percent, it.charging) } * 60_000L
+    /**
+     * Live mode: once the worker is beyond the outermost (red) line, the owner needs to see where they are,
+     * so we take a fix about every 30 s (every 2 min if the battery is nearly flat) until they are back inside.
+     */
+    private fun isLive(): Boolean =
+        prefs.lastLayer >= 4 || (prefs.lastLayer == 0 && prefs.lastZoneStatus == ZoneStatus.OUTSIDE.name)
+
+    fun currentIntervalMs(): Long {
+        val b = DeviceStatus.battery(this)
+        if (isLive()) return if (!b.charging && b.percent <= BATTERY_LOW) LIVE_LOW_BATTERY_MS else LIVE_INTERVAL_MS
+        return intervalMinutes(b.percent, b.charging) * 60_000L
+    }
 
     internal suspend fun sampleIfDue(force: Boolean) = sampleLock.withLock {
         val now = System.currentTimeMillis()
-        val due = prefs.lastSampleAt + currentIntervalMs() - DUE_TOLERANCE_MS
+        val interval = currentIntervalMs()
+        val due = prefs.lastSampleAt + interval - minOf(DUE_TOLERANCE_MS, interval / 2)
         if (!force && now < due) return@withLock
 
         val pm = getSystemService(PowerManager::class.java)
@@ -248,6 +260,7 @@ class TrackingService : LifecycleService() {
 
     private suspend fun handleZoneTransition(zone: ZoneStatus, eval: GeofenceMath.Evaluation?, fix: Fix) {
         val previous = prefs.lastZoneStatus?.let { runCatching { ZoneStatus.valueOf(it) }.getOrNull() }
+        prefs.lastLayer = 0
         prefs.lastZoneStatus = zone.name
         if (zone == ZoneStatus.UNKNOWN || previous == null || previous == ZoneStatus.UNKNOWN) return
         val dist = eval?.distanceToBoundaryM?.let { "%.0f m from site".format(it) }
@@ -310,6 +323,8 @@ class TrackingService : LifecycleService() {
         const val VERY_LOW_BATTERY_INTERVAL_MIN = 30
         const val BATTERY_LOW = 20
         const val BATTERY_CRITICAL = 10
+        const val LIVE_INTERVAL_MS = 30_000L
+        const val LIVE_LOW_BATTERY_MS = 2 * 60_000L
         const val LIVE_REQUEST_MAX_AGE_MS = 15 * 60_000L
         private const val DUE_TOLERANCE_MS = 30_000L
 

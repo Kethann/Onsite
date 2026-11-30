@@ -55,9 +55,9 @@ class LayerTest {
 
     @Test fun statusPerLayer() {
         assertEquals(Dot.GREEN, status(100.0).dot)
-        assertEquals(Dot.AMBER to "In L2 zone", status(350.0).let { it.dot to it.reason })
-        assertEquals(Dot.RED to "In L3 zone", status(800.0).let { it.dot to it.reason })
-        assertEquals(Dot.RED to "Beyond L3 zone", status(1500.0).let { it.dot to it.reason })
+        assertEquals(Dot.AMBER to "Amber zone (L2)", status(350.0).let { it.dot to it.reason })
+        assertEquals(Dot.RED to "Red zone (L3)", status(800.0).let { it.dot to it.reason })
+        assertEquals(Dot.RED to "Beyond the red line: LIVE", status(1500.0).let { it.dot to it.reason })
         assertEquals(2, status(350.0).layer)
     }
 

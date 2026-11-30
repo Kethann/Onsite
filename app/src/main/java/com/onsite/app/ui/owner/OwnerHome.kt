@@ -47,9 +47,11 @@ import androidx.navigation.navArgument
 private data class Tab(val route: String, val label: String, val icon: ImageVector)
 
 private val tabs = listOf(
-    Tab("overview", "Overview", Icons.Filled.Groups),
+    Tab("overview", "Home", Icons.Filled.Groups),
     Tab("map", "Map", Icons.Filled.Map),
     Tab("alerts", "Alerts", Icons.Filled.Notifications),
+    Tab("workers", "Workers", Icons.Filled.People),
+    Tab("sites", "Sites", Icons.Filled.Place),
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -85,7 +87,7 @@ fun OwnerHome(openAlerts: Boolean, onSignedOut: () -> Unit, vm: OwnerViewModel =
             TopAppBar(
                 title = {
                     Text(when {
-                        route.startsWith("overview") -> if (vm.isDemo) "OnSite · Demo" else "OnSite"
+                        route.startsWith("overview") -> if (vm.isDemo) "OnSite · Demo" else "Home"
                         route.startsWith("map") -> "Map"
                         route.startsWith("alerts") -> "Alerts"
                         route.startsWith("sites") -> "Sites"
@@ -103,8 +105,6 @@ fun OwnerHome(openAlerts: Boolean, onSignedOut: () -> Unit, vm: OwnerViewModel =
                 },
                 actions = {
                     if (topLevel) {
-                        IconButton(onClick = { nav.navigate("sites") }) { Icon(Icons.Filled.Place, "Sites") }
-                        IconButton(onClick = { nav.navigate("workers") }) { Icon(Icons.Filled.People, "Workers") }
                         IconButton(onClick = { nav.navigate("settings") }) { Icon(Icons.Filled.Settings, "Settings") }
                     }
                 },

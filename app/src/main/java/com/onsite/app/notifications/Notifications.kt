@@ -53,7 +53,7 @@ object Notifications {
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
         val warning = NotificationChannel(CH_OWNER_WARNING, "Worker warnings", NotificationManager.IMPORTANCE_HIGH).apply {
-            description = "Entered L2 / L3 zone, battery low, device offline or restarted"
+            description = "Left the green zone, entered the amber or red zone, battery low, device offline or restarted"
             enableVibration(true)
         }
         val info = NotificationChannel(CH_OWNER_INFO, "Worker updates", NotificationManager.IMPORTANCE_DEFAULT).apply {

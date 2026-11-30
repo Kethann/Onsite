@@ -20,9 +20,9 @@ enum class AlertSeverity { INFO, WARNING, CRITICAL }
 enum class AlertType(val label: String, val severity: AlertSeverity, val smsEligible: Boolean) {
     ZONE_EXIT("Left site", AlertSeverity.CRITICAL, true),
     ZONE_ENTER("Returned to site", AlertSeverity.INFO, false),
-    LAYER_2("Entered L2 zone", AlertSeverity.WARNING, false),
-    LAYER_3("Entered L3 zone", AlertSeverity.WARNING, false),
-    BEYOND_LAYERS("Went beyond L3 zone", AlertSeverity.CRITICAL, true),
+    LAYER_2("Left the green zone (amber zone)", AlertSeverity.WARNING, false),
+    LAYER_3("Entering the red zone", AlertSeverity.WARNING, false),
+    BEYOND_LAYERS("Crossed the red line: live tracking on", AlertSeverity.CRITICAL, true),
     MASS_MOVEMENT("Possible escape: several workers left together", AlertSeverity.CRITICAL, false),
     GPS_DISABLED("Location turned off", AlertSeverity.CRITICAL, true),
     GPS_ENABLED("Location turned back on", AlertSeverity.INFO, false),

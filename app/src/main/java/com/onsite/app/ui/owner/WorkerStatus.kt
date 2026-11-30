@@ -16,6 +16,8 @@ data class WorkerStatus(
     val offline: Boolean,
     /** 1 = L1 (site), 2 = L2, 3 = L3, 4 = beyond; null if the site has no layers or no fix. */
     val layer: Int? = null,
+    /** Past the outermost line: the phone switches to live tracking (a fix about every 30 s). */
+    val beyondRed: Boolean = false,
 ) {
     val needsAttention: Boolean get() = dot == Dot.RED || dot == Dot.AMBER
 }
@@ -37,7 +39,9 @@ object WorkerStatusCalculator {
         val layer = if (site != null && worker.lastLat != null && worker.lastLng != null)
             site.layerOf(worker.lastLat, worker.lastLng) else null
 
-        fun s(dot: Dot, reason: String) = WorkerStatus(worker, site, dot, reason, signed, offline, layer)
+        val beyondRed = !offline && worker.gpsEnabled != false && eval?.status == GeofenceMath.Status.OUTSIDE &&
+            (layer == null || layer >= 4)
+        fun s(dot: Dot, reason: String) = WorkerStatus(worker, site, dot, reason, signed, offline, layer, beyondRed)
 
         return when {
             worker.deviceUid == null -> s(Dot.GREY, "Not paired yet")
@@ -45,10 +49,10 @@ object WorkerStatusCalculator {
             worker.lastUpdate == null -> s(Dot.GREY, "Waiting for first update")
             offline -> s(Dot.RED, "Offline for ${formatAge(ageMin!!)}")
             worker.gpsEnabled == false -> s(Dot.RED, "Location turned off")
-            eval?.status == GeofenceMath.Status.OUTSIDE && layer == 2 -> s(Dot.AMBER, "In L2 zone")
-            eval?.status == GeofenceMath.Status.OUTSIDE && layer == 3 -> s(Dot.RED, "In L3 zone")
-            eval?.status == GeofenceMath.Status.OUTSIDE && layer != null -> s(Dot.RED, "Beyond L3 zone")
-            eval?.status == GeofenceMath.Status.OUTSIDE -> s(Dot.RED, "Outside site")
+            eval?.status == GeofenceMath.Status.OUTSIDE && layer == 2 -> s(Dot.AMBER, "Amber zone (L2)")
+            eval?.status == GeofenceMath.Status.OUTSIDE && layer == 3 -> s(Dot.RED, "Red zone (L3)")
+            eval?.status == GeofenceMath.Status.OUTSIDE && layer != null -> s(Dot.RED, "Beyond the red line: LIVE")
+            eval?.status == GeofenceMath.Status.OUTSIDE -> s(Dot.RED, "Outside site: LIVE")
             eval?.status == GeofenceMath.Status.NEAR_BOUNDARY -> s(Dot.AMBER, "Near site boundary")
             (worker.lastBattery ?: 100) <= LOW_BATTERY && worker.lastCharging != true ->
                 s(Dot.AMBER, "Battery low (${worker.lastBattery}%)")
