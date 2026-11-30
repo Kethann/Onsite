@@ -81,3 +81,6 @@ Phones check Firestore `appConfig/latest` about every 15 min and self-install a 
 | Auto-update | `update/UpdateChecker.kt`, `update/SilentInstaller.kt` |
 | Firestore rules | `firebase/firestore.rules` |
 | Release automation | `scripts/`, `.github/workflows/release.yml` |
+
+## 9. Later: fully automatic phones (not built)
+On a normal phone Android always shows "Install / Cancel" for the first self-update, and on Android 11 or older for every update. Only company-managed phones (Android "device owner") can update, allow all permissions and block uninstall with no taps. Build this when the phones can be factory-reset: scan a setup QR at the Welcome screen, OnSite becomes device owner, then use `DevicePolicyManager` (`setPermissionGrantState`, `setUninstallBlocked`) and silent `PackageInstaller` sessions. The existing `OnSiteDeviceAdminReceiver` is the starting point.
