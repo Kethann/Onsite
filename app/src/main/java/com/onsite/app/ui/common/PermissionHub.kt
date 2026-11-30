@@ -122,7 +122,15 @@ fun rememberPermissionState(perms: List<AppPermission>): PermissionState {
     fun requestBasics(wanted: List<AppPermission>) {
         val todo = wanted.filter { it in applicable && !granted(it) }
         if (todo.isEmpty()) return
-        val fresh = todo.filter { !asked(it) }
+        // Notifications blocked although the permission itself is granted (app or channel switched off): settings page.
+        val notifPermOk = Build.VERSION.SDK_INT < 33 ||
+            androidx.core.content.ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (AppPermission.NOTIFICATIONS in todo && notifPermOk) {
+            openScreen(notificationSettingsIntent(context))
+            if (todo.size == 1) return
+        }
+        val fresh = todo.filter { !asked(it) && !(it == AppPermission.NOTIFICATIONS && notifPermOk) }
+        if (fresh.isEmpty() && todo.all { it == AppPermission.NOTIFICATIONS && notifPermOk }) return
         // Android only shows a prompt twice; after that the only route is the app's Settings page.
         if (fresh.isEmpty()) {
             if (todo.any { it == AppPermission.NOTIFICATIONS } && todo.size == 1) openScreen(notificationSettingsIntent(context))

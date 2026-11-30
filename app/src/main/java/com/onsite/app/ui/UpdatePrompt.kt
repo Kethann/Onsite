@@ -59,16 +59,16 @@ object UpdateController {
      * granted "install unknown apps" during setup; a no-op if that grant is missing
      * (the setup step makes it mandatory, so in normal use it is always present).
      */
-    suspend fun autoUpdate(context: Context) {
+    suspend fun autoUpdate(context: Context, force: Boolean = false) {
         val info = UpdateChecker.check() ?: return
         if (!UpdateChecker.canInstall(context)) { L.w("autoUpdate: install permission not granted, skipping"); return }
         // Save battery and data: not on a nearly flat phone, and not more than once every 6 h per version
         // (so an install that keeps failing can't re-download the APK every 15 minutes).
         val prefs = AppGraph.prefs
         val battery = com.onsite.app.core.DeviceStatus.battery(context)
-        if (!battery.charging && battery.percent < 25) { L.i("autoUpdate: battery low, later"); return }
+        if (!force && !battery.charging && battery.percent < 25) { L.i("autoUpdate: battery low, later"); return }
         val now = System.currentTimeMillis()
-        if (prefs.updateAttemptVersion == info.versionCode && now - prefs.updateAttemptAt < 6 * 60 * 60_000L) return
+        if (!force && prefs.updateAttemptVersion == info.versionCode && now - prefs.updateAttemptAt < 6 * 60 * 60_000L) return
         prefs.updateAttemptVersion = info.versionCode
         prefs.updateAttemptAt = now
         val apk = try { UpdateChecker.download(context, info) { } } catch (e: Exception) { L.w("autoUpdate download failed", e); return }
@@ -100,17 +100,21 @@ fun UpdatePrompt() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val state by UpdateController.state.collectAsState()
-    LaunchedEffect(Unit) {
-        val prefs = AppGraph.prefs
-        if (prefs.role == com.onsite.app.core.Role.WORKER && prefs.isPaired) {
-            runCatching { AppGraph.workerRepository.refreshFromServer() } // picks up the owner's "please update" ask
+    // On every return to the app (not only a cold start): pick up the owner's "please update" ask and act on it.
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        val job = scope.launch {
+            val prefs = AppGraph.prefs
+            if (prefs.role == com.onsite.app.core.Role.WORKER && prefs.isPaired) {
+                runCatching { AppGraph.workerRepository.refreshFromServer() }
+            }
+            if (prefs.updatePushAt > prefs.updatePushHandledAt) {
+                prefs.updatePushHandledAt = prefs.updatePushAt
+                // The owner asked: show the pop-up now, even if "Later" was tapped before.
+                if (UpdateController.checkNow(respectDismissed = false)) return@launch
+            }
+            UpdateController.autoUpdateOrPrompt(context)
         }
-        if (prefs.updatePushAt > prefs.updatePushHandledAt) {
-            prefs.updatePushHandledAt = prefs.updatePushAt
-            // The owner asked: show the pop-up now, even if "Later" was tapped before.
-            if (UpdateController.checkNow(respectDismissed = false)) return@LaunchedEffect
-        }
-        UpdateController.autoUpdateOrPrompt(context)
+        onPauseOrDispose { job.cancel() }
     }
 
     when (val s = state) {

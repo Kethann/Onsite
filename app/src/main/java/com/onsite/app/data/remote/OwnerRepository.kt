@@ -235,10 +235,12 @@ class OwnerRepository(
 
     suspend fun notifyNewAlerts(alerts: List<AlertEventEntity>) {
         checkGroupCrossing(alerts)
-        val since = prefs.ownerLastNotifiedAlertAt
-        val toShow = alerts.filter { it.createdAt > since && !it.read }.sortedBy { it.createdAt }
+        // Not a "newer than the last one" time check: workers' phone clocks can be wrong, which used to hide alerts.
+        // Each alert id is shown once (OwnerAlerts keeps the list), and only the last 48 h of unread ones count.
+        val cutoff = System.currentTimeMillis() - 48 * 60 * 60_000L
+        val toShow = alerts.filter { !it.read && it.createdAt > cutoff }.sortedBy { it.createdAt }
+            .let { if (it.size > 6) it.takeLast(6) else it } // never a flood after a long gap
         if (toShow.isEmpty()) return
-        prefs.ownerLastNotifiedAlertAt = maxOf(prefs.ownerLastNotifiedAlertAt, toShow.maxOf { it.createdAt })
         OwnerAlerts.deliver(context, toShow)
     }
 
@@ -253,14 +255,12 @@ class OwnerRepository(
         val fs = FirebaseProvider.db() ?: return
         val uid = ownerId ?: return
         // Only alerts created from now on (minus a small skew allowance) — the poll worker covers older gaps.
-        val since = maxOf(prefs.ownerLastNotifiedAlertAt, System.currentTimeMillis() - 10 * 60_000L)
-        alertWatch = Paths.alerts(fs, uid).whereGreaterThan("createdAt", since)
+        alertWatch = Paths.alerts(fs, uid).orderBy("createdAt", Query.Direction.DESCENDING).limit(50)
             .addSnapshotListener { snap, err ->
                 if (err != null) { L.w("alert watch", err); return@addSnapshotListener }
                 snap ?: return@addSnapshotListener
                 if (snap.metadata.isFromCache) return@addSnapshotListener
-                val fresh = snap.documentChanges.filter { it.type == DocumentChange.Type.ADDED }
-                    .mapNotNull { Mappers.alertFromDoc(uid, it.document) }
+                val fresh = snap.documents.mapNotNull { Mappers.alertFromDoc(uid, it) }
                 if (fresh.isNotEmpty()) scope.launch { mergeAlerts(fresh); notifyNewAlerts(fresh) }
             }
     }
@@ -276,9 +276,8 @@ class OwnerRepository(
         if (isDemo) return
         val fs = FirebaseProvider.db() ?: return
         val uid = ownerId ?: return
-        val since = prefs.ownerLastNotifiedAlertAt.takeIf { it > 0 } ?: (System.currentTimeMillis() - 60 * 60_000L)
-        val docs = Paths.alerts(fs, uid).whereGreaterThan("createdAt", since)
-            .orderBy("createdAt", Query.Direction.ASCENDING).limit(50).get(Source.SERVER).await().documents
+        val docs = Paths.alerts(fs, uid).orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(50).get(Source.SERVER).await().documents
         val alerts = docs.mapNotNull { Mappers.alertFromDoc(uid, it) }
         mergeAlerts(alerts)
         notifyNewAlerts(alerts)

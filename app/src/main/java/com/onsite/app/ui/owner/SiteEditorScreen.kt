@@ -81,7 +81,7 @@ fun SiteEditorScreen(vm: OwnerViewModel, siteId: String, onDone: () -> Unit) {
     var type by remember { mutableStateOf(existing?.type ?: SiteType.CIRCLE) }
     var center by remember { mutableStateOf(existing?.takeIf { it.type == SiteType.CIRCLE }?.let { GeoPoint(it.centerLat, it.centerLng) }) }
     var radius by remember { mutableStateOf((existing?.radiusM ?: 150.0).toFloat()) }
-    var buffer by remember { mutableStateOf((existing?.bufferM ?: 20.0).toFloat()) }
+    var buffer by remember { mutableStateOf((existing?.bufferM ?: 0.0).toFloat()) }
     val points = remember { mutableStateListOf<GeoPoint>().apply { existing?.polygon?.let { addAll(it) } } }
     val layer2 = remember { mutableStateListOf<GeoPoint>().apply { existing?.layer2?.let { addAll(it) } } }
     val layer3 = remember { mutableStateListOf<GeoPoint>().apply { existing?.layer3?.let { addAll(it) } } }

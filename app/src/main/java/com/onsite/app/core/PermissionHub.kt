@@ -56,11 +56,21 @@ object PermissionHub {
             Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || has(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION)
         AppPermission.GPS -> context.getSystemService(android.location.LocationManager::class.java)
             ?.let { LocationManagerCompat.isLocationEnabled(it) } == true
-        AppPermission.NOTIFICATIONS -> NotificationManagerCompat.from(context).areNotificationsEnabled()
+        AppPermission.NOTIFICATIONS -> NotificationManagerCompat.from(context).areNotificationsEnabled() && !alertChannelBlocked(context)
         AppPermission.BATTERY -> DeviceStatus.isIgnoringBatteryOptimizations(context)
         AppPermission.UPDATES -> UpdateChecker.canInstall(context)
         AppPermission.ADMIN -> OnSiteDeviceAdminReceiver.isActive(context)
         AppPermission.SMS -> has(context, Manifest.permission.SEND_SMS)
+    }
+
+    /** The owner can also switch off just the alert channel in system settings; then nothing would pop up. */
+    private fun alertChannelBlocked(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || AppGraph.prefs.role != Role.OWNER) return false
+        val nm = context.getSystemService(android.app.NotificationManager::class.java) ?: return false
+        return listOf(
+            com.onsite.app.notifications.Notifications.CH_OWNER_CRITICAL,
+            com.onsite.app.notifications.Notifications.CH_OWNER_WARNING,
+        ).any { nm.getNotificationChannel(it)?.importance == android.app.NotificationManager.IMPORTANCE_NONE }
     }
 
     private fun has(context: Context, permission: String) =

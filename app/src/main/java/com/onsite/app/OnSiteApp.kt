@@ -26,7 +26,10 @@ class OnSiteApp : Application() {
                 // Covers process restarts (e.g. after the OS reclaimed memory).
                 TrackingService.start(this)
             }
-            Role.OWNER -> SyncScheduler.schedulePeriodic(this)
+            Role.OWNER -> {
+                SyncScheduler.schedulePeriodic(this)
+                com.onsite.app.notifications.OwnerAlertService.sync(this)
+            }
             null -> Unit
         }
     }

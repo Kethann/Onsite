@@ -97,6 +97,10 @@
         </receiver>
 
         <receiver
+            android:name=".notifications.OwnerKeepAliveReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".tracking.HeartbeatReceiver"
             android:exported="false" />
 

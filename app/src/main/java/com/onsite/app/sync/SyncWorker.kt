@@ -32,8 +32,18 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         if (prefs.demoMode || !FirebaseProvider.available) return Result.success()
         return try {
             when (prefs.role) {
-                Role.WORKER -> syncWorkerDevice()
-                Role.OWNER -> AppGraph.ownerRepository.pollNewAlerts()
+                Role.WORKER -> {
+                    syncWorkerDevice()
+                    // The phone may have stopped tracking; this revives it (it is a no-op if already running).
+                    val p = AppGraph.prefs
+                    if (p.isPaired && p.setupComplete && !p.unpairedRemotely && !TrackingService.running.value) {
+                        TrackingService.start(applicationContext)
+                    }
+                }
+                Role.OWNER -> {
+                    AppGraph.ownerRepository.pollNewAlerts()
+                    com.onsite.app.notifications.OwnerAlertService.sync(applicationContext)
+                }
                 null -> Unit
             }
             // Self-update in the background (silent on Android 12+ once the one-time grant is given).

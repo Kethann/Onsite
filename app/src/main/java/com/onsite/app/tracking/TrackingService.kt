@@ -156,6 +156,14 @@ class TrackingService : LifecycleService() {
                     return@addSnapshotListener
                 }
                 if (err != null || snap == null) return@addSnapshotListener
+                // "Ask to update": try the silent update right away (the pop-up still shows when the app is opened).
+                val push = snap.getLong("updatePushAt") ?: 0L
+                if (push > prefs.updatePushHandledAt) {
+                    prefs.updatePushAt = push
+                    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                        runCatching { com.onsite.app.ui.UpdateController.autoUpdate(applicationContext, force = true) }
+                    }
+                }
                 // "Follow live": the owner asked for a fix about every 30 s for a while (capped at 30 min).
                 val nowMs = System.currentTimeMillis()
                 val until = minOf(snap.getLong("liveUntil") ?: 0L, nowMs + MAX_FOLLOW_MS)

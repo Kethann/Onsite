@@ -24,7 +24,6 @@ object OwnerAlerts {
     @Volatile var uiVisible: Boolean = false
 
     private val mutex = Mutex()
-    private val delivered = LinkedHashSet<String>()
 
     /** Routine events: silent while the worker is in the green zone. Zone crossings and anything that
      *  means tracking was lost or tampered with (location off, offline, switched off, …) always notify. */
@@ -42,8 +41,9 @@ object OwnerAlerts {
 
     suspend fun deliver(context: Context, alerts: List<AlertEventEntity>) = mutex.withLock {
         for (a in alerts) {
-            if (!delivered.add(a.id)) continue
-            if (delivered.size > 500) delivered.remove(delivered.first())
+            val done = AppGraph.prefs.deliveredAlertIds
+            if (a.id in done) continue
+            AppGraph.prefs.deliveredAlertIds = done + a.id
             // Routine news about a worker who is inside the green zone stays in the Alerts list only:
             // no phone notification, no pop-up. Everything else gets both (notification + dialog if the app is open).
             if (isQuietInGreen(a)) continue

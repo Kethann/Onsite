@@ -40,6 +40,7 @@ class OwnerAlertService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (!shouldRun()) { stopSelf(); return START_NOT_STICKY }
         AppGraph.ownerRepository.watchAlerts(scope)
+        OwnerKeepAlive.schedule(this)
         if (silentJob?.isActive != true) silentJob = scope.launch {
             while (isActive) {
                 runCatching { AppGraph.ownerRepository.checkSilentWorkers() }
@@ -70,6 +71,7 @@ class OwnerAlertService : Service() {
                     .onFailure { L.w("OwnerAlertService start failed", it) }
             } else {
                 context.stopService(intent)
+                OwnerKeepAlive.cancel(context)
             }
         }
     }

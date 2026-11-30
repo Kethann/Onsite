@@ -4,8 +4,11 @@ import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import com.onsite.app.notifications.Notifications
 import com.onsite.app.notifications.OwnerAlertService
 import androidx.compose.material.icons.Icons
@@ -134,7 +137,9 @@ fun OwnerHome(openAlerts: Boolean, onSignedOut: () -> Unit, vm: OwnerViewModel =
             onRead = vm::markRead,
             onLiveStatus = { vm.requestLive(it) },
         )
-        NavHost(nav, startDestination = "overview", modifier = Modifier.padding(pad)) {
+        Column(Modifier.padding(pad)) {
+        AlertsBlockedBanner()
+        NavHost(nav, startDestination = "overview", modifier = Modifier.weight(1f)) {
             composable("overview") {
                 OverviewScreen(vm,
                     onWorkerClick = { nav.navigate("map?focus=$it") { launchSingleTop = true } },
@@ -156,6 +161,39 @@ fun OwnerHome(openAlerts: Boolean, onSignedOut: () -> Unit, vm: OwnerViewModel =
             }
             composable("worker/{id}") { e -> WorkerDetailScreen(vm, workerId = e.arguments?.getString("id")!!, onRemoved = { nav.popBackStack() }) }
             composable("settings") { SettingsScreen(vm, onSignedOut = onSignedOut) }
+        }
+        }
+    }
+}
+
+/** Shown on every owner screen while something stops alerts reaching the owner with the app closed. */
+@Composable
+private fun AlertsBlockedBanner() {
+    val perms = com.onsite.app.ui.common.rememberPermissionState(
+        listOf(com.onsite.app.core.AppPermission.NOTIFICATIONS, com.onsite.app.core.AppPermission.BATTERY),
+    )
+    val missing = perms.missing
+    if (missing.isEmpty()) return
+    androidx.compose.material3.Card(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = androidx.compose.material3.MaterialTheme.colorScheme.errorContainer),
+    ) {
+        Column(Modifier.padding(14.dp)) {
+            Text(
+                "You may miss alerts when the app is closed",
+                style = androidx.compose.material3.MaterialTheme.typography.titleSmall,
+                color = androidx.compose.material3.MaterialTheme.colorScheme.onErrorContainer,
+            )
+            Text(
+                "Turn on: " + missing.joinToString(" and ") { it.title.lowercase() } + ".",
+                style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
+                color = androidx.compose.material3.MaterialTheme.colorScheme.onErrorContainer,
+            )
+            androidx.compose.material3.Button(
+                onClick = perms.fixAll,
+                enabled = !perms.running,
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            ) { Text("Fix now") }
         }
     }
 }
