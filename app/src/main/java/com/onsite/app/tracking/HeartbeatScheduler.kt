@@ -19,11 +19,14 @@ object HeartbeatScheduler {
 
     fun schedule(context: Context, delayMs: Long) {
         val am = context.getSystemService(AlarmManager::class.java) ?: return
-        am.setAndAllowWhileIdle(
-            AlarmManager.ELAPSED_REALTIME_WAKEUP,
-            SystemClock.elapsedRealtime() + delayMs,
-            pending(context),
-        )
+        val at = SystemClock.elapsedRealtime() + delayMs
+        // Exact alarms are allowed to restart the tracking service from the background on Android 12+ and
+        // fire on time even in Doze (still at most about every 9 min while the phone is idle).
+        val exactOk = android.os.Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()
+        val done = exactOk && runCatching {
+            am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pending(context))
+        }.isSuccess
+        if (!done) am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pending(context))
     }
 
     fun cancel(context: Context) {

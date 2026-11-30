@@ -216,7 +216,22 @@ class TrackingService : LifecycleService() {
         val site: SiteEntity? = prefs.siteId?.let { AppGraph.db.siteDao().get(it) }
         if (!locations.hasForegroundPermission() || !locations.isLocationEnabled()) return
 
-        val fix = locations.currentFix() ?: run { L.w("No fix this cycle"); return }
+        val fix = locations.currentFix() ?: run {
+            L.w("No fix this cycle")
+            // Can't get a position for 30 min (indoors, weak signal, broken GPS): tell the owner once.
+            if (prefs.noFixSince == 0L) prefs.noFixSince = now
+            if (!prefs.noFixAlerted && now - prefs.noFixSince >= NO_FIX_ALERT_MS) {
+                prefs.noFixAlerted = true
+                AlertManager.raise(this, AlertType.LOCATION_UNAVAILABLE, "No location for ${(now - prefs.noFixSince) / 60_000L} min")
+            }
+            return
+        }
+        prefs.noFixSince = 0L
+        prefs.noFixAlerted = false
+        if (fix.mock != prefs.lastFixMock) {
+            prefs.lastFixMock = fix.mock
+            if (fix.mock) AlertManager.raise(this, AlertType.MOCK_LOCATION, "A fake-location app is active", fix.lat, fix.lng)
+        }
         val eval = site?.evaluate(fix.lat, fix.lng)
         val zone = eval?.status?.toZone() ?: ZoneStatus.UNKNOWN
 
@@ -342,6 +357,7 @@ class TrackingService : LifecycleService() {
         const val LIVE_LOW_BATTERY_MS = 2 * 60_000L
         const val LIVE_REQUEST_MAX_AGE_MS = 15 * 60_000L
         private const val DUE_TOLERANCE_MS = 30_000L
+        private const val NO_FIX_ALERT_MS = 30 * 60_000L
 
         private val _running = MutableStateFlow(false)
         val running: StateFlow<Boolean> = _running

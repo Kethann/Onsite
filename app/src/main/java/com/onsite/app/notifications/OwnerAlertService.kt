@@ -15,6 +15,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 /**
  * Owner phone: keeps a Firestore listener on the alerts collection while the app
@@ -24,6 +27,7 @@ import kotlinx.coroutines.cancel
  */
 class OwnerAlertService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var silentJob: kotlinx.coroutines.Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -36,6 +40,12 @@ class OwnerAlertService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (!shouldRun()) { stopSelf(); return START_NOT_STICKY }
         AppGraph.ownerRepository.watchAlerts(scope)
+        if (silentJob?.isActive != true) silentJob = scope.launch {
+            while (isActive) {
+                runCatching { AppGraph.ownerRepository.checkSilentWorkers() }
+                delay(5 * 60_000L)
+            }
+        }
         return START_STICKY
     }
 

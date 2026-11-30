@@ -105,6 +105,10 @@ fun TrackingStatusScreen(vm: WorkerViewModel, onSupervisorAccess: () -> Unit) {
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(20.dp)) {
                 Text("Site: ${site?.name ?: "Not assigned yet"}", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Last check-in: ${com.onsite.app.ui.common.relativeTime(prefs.lastSampleAt.takeIf { it > 0 }).lowercase()}",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
 

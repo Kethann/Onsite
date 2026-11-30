@@ -71,6 +71,8 @@ fun AlertType.icon(): ImageVector = when (this) {
     AlertType.BATTERY_LOW, AlertType.BATTERY_CRITICAL -> Icons.Filled.BatteryAlert
     AlertType.DEVICE_OFFLINE -> Icons.Filled.CloudOff
     AlertType.SETUP_DONE -> Icons.Filled.LocationOn
+    AlertType.WORKER_SILENT -> Icons.Filled.CloudOff
+    AlertType.LOCATION_UNAVAILABLE, AlertType.MOCK_LOCATION -> Icons.Filled.LocationOff
     AlertType.APP_UPDATED -> Icons.Filled.RestartAlt
     AlertType.UPDATES_BLOCKED -> Icons.Filled.Shield
     AlertType.BATTERY_RESTRICTED -> Icons.Filled.BatteryAlert
@@ -80,9 +82,10 @@ fun AlertType.icon(): ImageVector = when (this) {
 private enum class AlertFilter(val label: String, val types: Set<AlertType>?) {
     ALL("All", null),
     ZONE("Zone", setOf(AlertType.ZONE_EXIT, AlertType.ZONE_ENTER, AlertType.LAYER_2, AlertType.LAYER_3, AlertType.BEYOND_LAYERS, AlertType.MASS_MOVEMENT)),
-    LOCATION("Location off", setOf(AlertType.GPS_DISABLED, AlertType.GPS_ENABLED, AlertType.PERMISSION_REVOKED)),
+    LOCATION("Location off", setOf(AlertType.GPS_DISABLED, AlertType.GPS_ENABLED, AlertType.PERMISSION_REVOKED,
+        AlertType.LOCATION_UNAVAILABLE, AlertType.MOCK_LOCATION)),
     DEVICE("Device", setOf(AlertType.DEVICE_SHUTDOWN, AlertType.DEVICE_REBOOTED, AlertType.ADMIN_DISABLED, AlertType.DEVICE_OFFLINE,
-        AlertType.SETUP_DONE, AlertType.APP_UPDATED, AlertType.UPDATES_BLOCKED)),
+        AlertType.SETUP_DONE, AlertType.APP_UPDATED, AlertType.UPDATES_BLOCKED, AlertType.WORKER_SILENT)),
     BATTERY("Battery", setOf(AlertType.BATTERY_LOW, AlertType.BATTERY_CRITICAL, AlertType.BATTERY_RESTRICTED)),
 }
 

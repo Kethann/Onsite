@@ -248,6 +248,44 @@ class OwnerRepository(
         val alerts = docs.mapNotNull { Mappers.alertFromDoc(uid, it) }
         mergeAlerts(alerts)
         notifyNewAlerts(alerts)
+        runCatching { checkSilentWorkers() }.onFailure { L.w("silent check failed", it) }
+    }
+
+    /**
+     * Phones that fall silent (switched off, no signal, battery dead, app stopped) cannot report that
+     * themselves, so the owner's side watches for it: a worker whose last update is older than the
+     * offline limit gets one alert per silence. Written to Firestore so every owner device sees it.
+     */
+    suspend fun checkSilentWorkers() {
+        if (isDemo) return
+        val fs = FirebaseProvider.db() ?: return
+        val uid = ownerId ?: return
+        val now = System.currentTimeMillis()
+        val workers = Paths.workers(fs, uid).get(Source.SERVER).await().documents
+            .mapNotNull { Mappers.workerFromDoc(uid, it) }
+            .filter { it.deviceUid != null && it.lastUpdate != null }
+        val done = prefs.silentAlerted.toMutableSet()
+        val fresh = mutableListOf<AlertEventEntity>()
+        for (w in workers) {
+            val last = w.lastUpdate ?: continue
+            val limit = maxOf(prefs.offlineThresholdMin, (w.intervalMin ?: 10) * 3)
+            val ageMin = (now - last) / 60_000L
+            val key = "${w.id}:$last"
+            if (ageMin < limit || key in done) continue
+            fresh += AlertEventEntity(
+                id = "silent-${w.id}-$last", ownerId = uid, workerId = w.id, workerName = w.name, siteId = w.siteId,
+                type = AlertType.WORKER_SILENT, severity = AlertType.WORKER_SILENT.severity,
+                message = "${w.name}: no signal for ${if (ageMin < 120) "$ageMin min" else "${ageMin / 60} h"}. " +
+                    "The phone may be off, out of signal or the app was stopped.",
+                createdAt = now, lat = w.lastLat, lng = w.lastLng,
+            )
+            done += key
+        }
+        if (fresh.isEmpty()) return
+        fresh.forEach { Paths.alerts(fs, uid).document(it.id).set(Mappers.alertToMap(it), SetOptions.merge()).await() }
+        prefs.silentAlerted = done
+        mergeAlerts(fresh)
+        OwnerAlerts.deliver(context, fresh)
     }
 
     // ---------------- sites ----------------

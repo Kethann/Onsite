@@ -31,6 +31,8 @@ data class Fix(
     val accuracyM: Float,
     val provider: String,
     val timeMillis: Long,
+    /** True when a "mock location" app is feeding the phone fake positions. */
+    val mock: Boolean = false,
 )
 
 /**
@@ -127,5 +129,8 @@ class LocationProvider(private val context: Context) {
             }
         }
 
-    private fun Location.toFix(source: String) = Fix(latitude, longitude, accuracy, source, time)
+    private fun Location.toFix(source: String) = Fix(
+        latitude, longitude, accuracy, source, time,
+        mock = if (Build.VERSION.SDK_INT >= 31) isMock else @Suppress("DEPRECATION") isFromMockProvider,
+    )
 }

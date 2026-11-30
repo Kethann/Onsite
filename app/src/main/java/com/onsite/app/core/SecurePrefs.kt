@@ -145,6 +145,22 @@ class SecurePrefs(context: Context) {
         get() = prefs.getBoolean(K_LAST_GPS, true)
         set(v) = prefs.edit { putBoolean(K_LAST_GPS, v) }
 
+    /** Since when the phone has been unable to get any location (0 = it can). */
+    var noFixSince: Long
+        get() = prefs.getLong(K_NOFIX_SINCE, 0L)
+        set(v) = prefs.edit { putLong(K_NOFIX_SINCE, v) }
+    var noFixAlerted: Boolean
+        get() = prefs.getBoolean(K_NOFIX_ALERTED, false)
+        set(v) = prefs.edit { putBoolean(K_NOFIX_ALERTED, v) }
+    var lastFixMock: Boolean
+        get() = prefs.getBoolean(K_FIX_MOCK, false)
+        set(v) = prefs.edit { putBoolean(K_FIX_MOCK, v) }
+
+    /** Owner: "workerId:lastUpdate" pairs already reported as silent, so each silence is reported once. */
+    var silentAlerted: Set<String>
+        get() = prefs.getStringSet(K_SILENT, emptySet()) ?: emptySet()
+        set(v) = prefs.edit { putStringSet(K_SILENT, v.toList().takeLast(300).toSet()) }
+
     var lastUpdatesOk: Boolean
         get() = prefs.getBoolean(K_LAST_UPDATES, true)
         set(v) = prefs.edit { putBoolean(K_LAST_UPDATES, v) }
@@ -263,6 +279,10 @@ class SecurePrefs(context: Context) {
         private const val K_LAST_SYNC = "last_sync_at"
         private const val K_SMS_AT = "sms_at_"
         private const val K_OWNER_NOTIFIED = "owner_notified_at"
+        private const val K_NOFIX_SINCE = "nofix_since"
+        private const val K_NOFIX_ALERTED = "nofix_alerted"
+        private const val K_FIX_MOCK = "fix_mock"
+        private const val K_SILENT = "silent_alerted"
         private const val K_LAST_UPDATES = "last_updates_ok"
         private const val K_LAST_BATT_EXEMPT = "last_batt_exempt"
         private const val K_DISMISSED_UPDATE = "dismissed_update"
