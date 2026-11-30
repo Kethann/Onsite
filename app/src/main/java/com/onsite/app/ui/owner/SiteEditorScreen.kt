@@ -144,6 +144,11 @@ fun SiteEditorScreen(vm: OwnerViewModel, siteId: String, onDone: () -> Unit) {
         layer2.toList().takeIf { activeLayer != 2 && it.size >= 3 }?.let { MapSite("edit#L2", it, L2_COLOR, layer = 2) },
         layer3.toList().takeIf { activeLayer != 3 && it.size >= 3 }?.let { MapSite("edit#L3", it, L3_COLOR, layer = 3) },
     )
+    // Layers inside the one being drawn: always on top, with a bold outline (L1 for L2; L1 and L2 for L3).
+    val reference = listOfNotNull(
+        ring.takeIf { activeLayer > 1 && it.size >= 3 }?.let { MapSite("ref#L1", it, "#1B6B4E") },
+        layer2.toList().takeIf { activeLayer > 2 && it.size >= 3 }?.let { MapSite("ref#L2", it, L2_COLOR) },
+    )
     // Distance readings: every point is measured from the site centre (the pin, or the middle of a drawn L1).
     val siteCentre: GeoPoint? = when (type) {
         SiteType.CIRCLE -> center
@@ -168,6 +173,7 @@ fun SiteEditorScreen(vm: OwnerViewModel, siteId: String, onDone: () -> Unit) {
     fun encloses(outer: List<GeoPoint>, inner: List<GeoPoint>) =
         outer.size < 3 || inner.size < 3 || inner.all { GeofenceMath.isPointInPolygon(it, outer) }
     val layerWarnings = listOfNotNull(
+        "Draw L1 (the site boundary) first, so L2 and L3 can go around it.".takeIf { activeLayer > 1 && ring.size < 3 },
         "L2 doesn't fully surround the site boundary (L1).".takeIf { !encloses(layer2, ring) },
         "L3 doesn't fully surround ${if (layer2.size >= 3) "L2" else "the site boundary"}."
             .takeIf { !encloses(layer3, if (layer2.size >= 3) layer2 else ring) },
@@ -183,7 +189,8 @@ fun SiteEditorScreen(vm: OwnerViewModel, siteId: String, onDone: () -> Unit) {
         Box(Modifier.fillMaxWidth().weight(1.5f)) {
             OnSiteMap(
                 modifier = Modifier.fillMaxSize(),
-                sites = siteOverlays(sites.filter { it.id != siteId }) + ownLayers,
+                sites = siteOverlays(sites.filter { it.id != siteId }) + ownLayers.filter { l -> reference.none { it.id.substringAfter('#') == l.id.substringAfter('#') } },
+                reference = reference,
                 draftRing = activeRing,
                 draftColor = activeColor,
                 draftVertices = shownVertices,

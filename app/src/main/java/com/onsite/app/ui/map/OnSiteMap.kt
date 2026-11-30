@@ -89,6 +89,8 @@ data class CameraTarget(val points: List<GeoPoint>, val key: Any = points, val s
 fun OnSiteMap(
     modifier: Modifier = Modifier,
     sites: List<MapSite> = emptyList(),
+    /** Inner layers shown on top while drawing an outer one (L1 while drawing L2, L1 + L2 while drawing L3). */
+    reference: List<MapSite> = emptyList(),
     pins: List<MapPin> = emptyList(),
     draftRing: List<GeoPoint> = emptyList(),
     draftVertices: List<GeoPoint> = emptyList(),
@@ -173,6 +175,9 @@ fun OnSiteMap(
 
     LaunchedEffect(ready, sites) {
         ready?.second?.getSourceAs<GeoJsonSource>(SRC_SITES)?.setGeoJson(sitesGeoJson(sites))
+    }
+    LaunchedEffect(ready, reference) {
+        ready?.second?.getSourceAs<GeoJsonSource>(SRC_REF)?.setGeoJson(sitesGeoJson(reference))
     }
     LaunchedEffect(ready, pins) {
         ready?.second?.getSourceAs<GeoJsonSource>(SRC_PINS)?.setGeoJson(pinsGeoJson(pins))
@@ -345,6 +350,7 @@ private fun addLayers(style: Style) {
     style.addSource(GeoJsonSource(SRC_DRAFT, EMPTY_FC))
     style.addSource(GeoJsonSource(SRC_DRAFT_PTS, EMPTY_FC))
     style.addSource(GeoJsonSource(SRC_PINS, EMPTY_FC))
+    style.addSource(GeoJsonSource(SRC_REF, EMPTY_FC))
     val color = Expression.toColor(Expression.get("color"))
     val isOuter = Expression.gt(Expression.get("layer"), Expression.literal(1))
     style.addLayer(FillLayer("sites-fill", SRC_SITES).withProperties(
@@ -363,6 +369,11 @@ private fun addLayers(style: Style) {
     style.addLayer(CircleLayer("draft-pts", SRC_DRAFT_PTS).withProperties(
         PropertyFactory.circleRadius(8f), PropertyFactory.circleColor("#FFFFFF"),
         PropertyFactory.circleStrokeColor("#1B6B4E"), PropertyFactory.circleStrokeWidth(3f)))
+    // Inner layers drawn above the draft so they can never be hidden while an outer layer is being drawn.
+    style.addLayer(FillLayer("ref-fill", SRC_REF).withProperties(
+        PropertyFactory.fillColor(color), PropertyFactory.fillOpacity(0.15f)))
+    style.addLayer(LineLayer("ref-line", SRC_REF).withProperties(
+        PropertyFactory.lineColor(color), PropertyFactory.lineWidth(4f)))
     style.addLayer(CircleLayer(LAYER_PINS, SRC_PINS).withProperties(
         PropertyFactory.circleRadius(9f), PropertyFactory.circleColor(color),
         PropertyFactory.circleStrokeColor("#FFFFFF"), PropertyFactory.circleStrokeWidth(2.5f)))
@@ -402,6 +413,7 @@ private const val SRC_SITES = "sites"
 private const val SRC_PINS = "pins"
 private const val SRC_DRAFT = "draft"
 private const val SRC_DRAFT_PTS = "draft-pts"
+private const val SRC_REF = "reference"
 private const val LAYER_PINS = "pins-layer"
 private const val EMPTY_FC = "{\"type\":\"FeatureCollection\",\"features\":[]}"
 /** Fallback view when there's nothing to frame (centre of India). */
