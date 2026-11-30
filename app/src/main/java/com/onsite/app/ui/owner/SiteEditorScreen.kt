@@ -183,7 +183,24 @@ fun SiteEditorScreen(vm: OwnerViewModel, siteId: String, onDone: () -> Unit) {
     val valid = name.isNotBlank() && when (type) {
         SiteType.CIRCLE -> center != null
         SiteType.POLYGON -> points.size >= 3
-    } && layer2.size !in 1..2 && layer3.size !in 1..2
+    } && layer2.size !in 1..2 && layer3.size !in 1..2 &&
+        encloses(layer2, ring) && encloses(layer3, if (layer2.size >= 3) layer2 else ring)
+
+    // An outer layer can never sit inside the one before it: refuse corners that fall inside it.
+    var notice by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(notice) { if (notice != null) { kotlinx.coroutines.delay(3_000); notice = null } }
+    fun innerOf(layer: Int): List<GeoPoint> = when (layer) {
+        2 -> ring
+        3 -> if (layer2.size >= 3) layer2.toList() else ring
+        else -> emptyList()
+    }
+    fun allowed(p: GeoPoint): Boolean {
+        val inner = innerOf(activeLayer)
+        if (activeLayer < 2 || inner.size < 3 || !GeofenceMath.isPointInPolygon(p, inner)) return true
+        notice = if (activeLayer == 2) "L2 must go around L1. Place the point outside the L1 boundary."
+        else "L3 must go around ${if (layer2.size >= 3) "L2" else "L1"}. Place the point outside it."
+        return false
+    }
 
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxWidth().weight(1.5f)) {
@@ -196,16 +213,16 @@ fun SiteEditorScreen(vm: OwnerViewModel, siteId: String, onDone: () -> Unit) {
                 draftVertices = shownVertices,
                 vertexLabels = vertexLabels,
                 camera = camera,
-                onMapClick = { p -> if (activePoints == null) center = p else activePoints.add(p) },
+                onMapClick = { p -> if (activePoints == null) center = p else if (allowed(p)) activePoints.add(p) },
                 onVertexDrag = { i, p ->
                     if (activePoints == null) center = p
-                    else if (i in activePoints.indices) activePoints[i] = p
+                    else if (i in activePoints.indices && allowed(p)) activePoints[i] = p
                 },
                 freehand = freehand,
                 freehandColor = Color(android.graphics.Color.parseColor(activeColor)),
                 onFreehandShape = { pts ->
                     if (activeLayer == 1) { type = SiteType.POLYGON; points.clear(); points.addAll(pts) }
-                    else activePoints?.apply { clear(); addAll(pts) }
+                    else if (pts.all { allowed(it) }) activePoints?.apply { clear(); addAll(pts) }
                     freehand = false
                 },
             )
@@ -214,12 +231,12 @@ fun SiteEditorScreen(vm: OwnerViewModel, siteId: String, onDone: () -> Unit) {
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)),
             ) {
                 Text(
-                    "L$activeLayer · " + when {
+                    notice ?: ("L$activeLayer · " + when {
                         freehand -> "Draw the boundary with your finger"
                         activePoints == null -> if (center == null) "Tap the map to set the site centre" else "Tap or drag to move the centre"
                         activePoints.size < 3 -> "Tap to add corners · ${activePoints.size} of min 3"
                         else -> "Tap to add · drag a point to adjust · ${activePoints.size} points"
-                    },
+                    }),
                     Modifier.padding(horizontal = 12.dp, vertical = 8.dp), style = MaterialTheme.typography.labelLarge,
                 )
             }
