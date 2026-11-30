@@ -45,6 +45,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -87,6 +88,10 @@ fun SiteEditorScreen(vm: OwnerViewModel, siteId: String, onDone: () -> Unit) {
     val layer3 = remember { mutableStateListOf<GeoPoint>().apply { existing?.layer3?.let { addAll(it) } } }
     var activeLayer by remember { mutableIntStateOf(1) }
     var freehand by remember { mutableStateOf(false) }
+    // L2/L3 "Circle" tool: a ready-made ring around the site, instead of placing corners by hand.
+    var ringTool by remember { mutableStateOf(false) }
+    val ringRadius = remember { mutableStateMapOf<Int, Float>() } // layer -> ring radius
+    val ringCentre = remember { mutableStateMapOf<Int, GeoPoint>() } // layer -> ring centre (may lie inside the green zone)
     var radiusEdits by remember { mutableIntStateOf(0) }
     var fitTick by remember { mutableIntStateOf(0) }
     LaunchedEffect(radiusEdits) { if (radiusEdits > 0) { kotlinx.coroutines.delay(800); fitTick = radiusEdits } }
@@ -122,6 +127,14 @@ fun SiteEditorScreen(vm: OwnerViewModel, siteId: String, onDone: () -> Unit) {
             android.content.pm.PackageManager.PERMISSION_GRANTED
         if (existing == null && initialCamera.isEmpty() && granted) locate(markCentre = false)
     }
+    fun useMyLocationAsCentre() {
+        scope.launch {
+            LocationProvider(context).currentFix(20_000)?.let {
+                val p = GeoPoint(it.lat, it.lng)
+                center = p; myLocation = p; cameraKey++; fitTick = 0
+            }
+        }
+    }
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
         if (r.values.any { it }) locate(markCentre = true)
     }
@@ -154,13 +167,16 @@ fun SiteEditorScreen(vm: OwnerViewModel, siteId: String, onDone: () -> Unit) {
         SiteType.CIRCLE -> center
         SiteType.POLYGON -> points.takeIf { it.isNotEmpty() }?.let { GeofenceMath.centroid(it) }
     }
-    val shownVertices: List<GeoPoint> = activePoints?.toList() ?: listOfNotNull(center)
+    /** Where a ring for [layer] is centred: a point the owner placed (even inside the green zone), else the site centre. */
+    fun ringCentreOf(layer: Int): GeoPoint? = ringCentre[layer] ?: siteCentre
+    val ringToolActive = activeLayer > 1 && ringTool && !freehand
+    val shownVertices: List<GeoPoint> = if (ringToolActive) listOfNotNull(ringCentreOf(activeLayer)) else activePoints?.toList() ?: listOfNotNull(center)
     fun reading(p: GeoPoint): String? = siteCentre?.let { c ->
         val d = GeofenceMath.haversineMeters(c, p)
         if (d < 1.0) null else "${formatDistance(d)} ${GeofenceMath.compass(GeofenceMath.bearingDeg(c, p))}"
     }
     val vertexLabels = shownVertices.mapIndexed { i, p ->
-        if (activePoints == null) "Centre" else listOfNotNull("P${i + 1}", reading(p)).joinToString(" · ")
+        if (ringToolActive) "Ring centre" else if (activePoints == null) "Centre" else listOfNotNull("P${i + 1}", reading(p)).joinToString(" · ")
     }
     fun layerRange(ring: List<GeoPoint>): String? {
         val c = siteCentre ?: return null
@@ -202,6 +218,19 @@ fun SiteEditorScreen(vm: OwnerViewModel, siteId: String, onDone: () -> Unit) {
         return false
     }
 
+    /** Smallest ring radius that still goes around everything inside [layer]; null if the site isn't set up yet. */
+    fun ringMin(layer: Int): Float? {
+        val c = ringCentreOf(layer) ?: return null
+        val inner = innerOf(layer)
+        if (inner.size < 3) return null
+        return kotlin.math.ceil(inner.maxOf { GeofenceMath.haversineMeters(c, it) }).toFloat()
+    }
+    fun applyRing(layer: Int, r: Float) {
+        val c = ringCentreOf(layer) ?: return
+        ringRadius[layer] = r
+        (if (layer == 2) layer2 else layer3).apply { clear(); addAll(GeofenceMath.circleToPolygon(c, r.toDouble())) }
+    }
+
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxWidth().weight(1.5f)) {
             OnSiteMap(
@@ -213,9 +242,19 @@ fun SiteEditorScreen(vm: OwnerViewModel, siteId: String, onDone: () -> Unit) {
                 draftVertices = shownVertices,
                 vertexLabels = vertexLabels,
                 camera = camera,
-                onMapClick = { p -> if (activePoints == null) center = p else if (allowed(p)) activePoints.add(p) },
+                onMapClick = { p ->
+                    if (ringToolActive) {
+                        // The ring centre may be anywhere (even inside the green zone); the edge is kept outside by the radius minimum.
+                        ringCentre[activeLayer] = p
+                        ringMin(activeLayer)?.let { applyRing(activeLayer, maxOf(ringRadius[activeLayer] ?: (it + 100f), it)) }
+                    } else if (activePoints == null) center = p
+                    else if (allowed(p)) activePoints.add(p)
+                },
                 onVertexDrag = { i, p ->
-                    if (activePoints == null) center = p
+                    if (ringToolActive) {
+                        ringCentre[activeLayer] = p
+                        ringMin(activeLayer)?.let { applyRing(activeLayer, maxOf(ringRadius[activeLayer] ?: (it + 100f), it)) }
+                    } else if (activePoints == null) center = p
                     else if (i in activePoints.indices && allowed(p)) activePoints[i] = p
                 },
                 freehand = freehand,
@@ -250,13 +289,21 @@ fun SiteEditorScreen(vm: OwnerViewModel, siteId: String, onDone: () -> Unit) {
                     contentColor = if (freehand) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer,
                 ) { Icon(Icons.Filled.Draw, if (freehand) "Stop drawing" else "Draw with finger") }
             }
-            if (activePoints != null && activePoints.isNotEmpty() && !freehand) {
-                Row(Modifier.align(Alignment.BottomStart).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { activePoints.removeAt(activePoints.lastIndex) }, modifier = Modifier.heightIn(min = MinTouch)) {
-                        Icon(Icons.AutoMirrored.Filled.Undo, null); Spacer(Modifier.width(6.dp)); Text("Undo point")
+            Row(Modifier.align(Alignment.BottomStart).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                when {
+                    freehand -> Button(onClick = { freehand = false }, modifier = Modifier.heightIn(min = MinTouch)) {
+                        Icon(Icons.Filled.Clear, null); Spacer(Modifier.width(6.dp)); Text("Cancel drawing")
                     }
-                    OutlinedButton(onClick = { activePoints.clear() }, modifier = Modifier.heightIn(min = MinTouch)) {
-                        Icon(Icons.Filled.Clear, null); Spacer(Modifier.width(6.dp)); Text("Clear L$activeLayer")
+                    activePoints != null && activePoints.isNotEmpty() -> {
+                        Button(onClick = { activePoints.removeAt(activePoints.lastIndex) }, modifier = Modifier.heightIn(min = MinTouch)) {
+                            Icon(Icons.AutoMirrored.Filled.Undo, null); Spacer(Modifier.width(6.dp)); Text("Undo point")
+                        }
+                        OutlinedButton(onClick = { activePoints.clear() }, modifier = Modifier.heightIn(min = MinTouch)) {
+                            Icon(Icons.Filled.Clear, null); Spacer(Modifier.width(6.dp)); Text("Clear L$activeLayer")
+                        }
+                    }
+                    activePoints == null && center != null -> OutlinedButton(onClick = { center = null }, modifier = Modifier.heightIn(min = MinTouch)) {
+                        Icon(Icons.Filled.Clear, null); Spacer(Modifier.width(6.dp)); Text("Clear centre")
                     }
                 }
             }
@@ -265,18 +312,95 @@ fun SiteEditorScreen(vm: OwnerViewModel, siteId: String, onDone: () -> Unit) {
         Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(16.dp)) {
             OutlinedTextField(name, { name = it.take(60) }, label = { Text("Site name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.padding(6.dp))
-            if (activeLayer == 1) SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                SegmentedButton(type == SiteType.CIRCLE, { type = SiteType.CIRCLE }, SegmentedButtonDefaults.itemShape(0, 2)) { Text("Circle") }
-                SegmentedButton(type == SiteType.POLYGON, { type = SiteType.POLYGON }, SegmentedButtonDefaults.itemShape(1, 2)) { Text("Draw shape") }
+            // One tool row for every layer: Circle (centre + radius, or a ready-made ring for L2/L3),
+            // Points (tap corners, drag to adjust) and Freehand (draw with a finger).
+            val tool = when {
+                freehand -> 2
+                activeLayer == 1 -> if (type == SiteType.CIRCLE) 0 else 1
+                ringTool -> 0
+                else -> 1
             }
-            Spacer(Modifier.padding(6.dp))
-            if (activeLayer == 1 && type == SiteType.CIRCLE) {
-                DistanceInput(
-                    "Radius", radius, { radius = it; radiusEdits++ }, 25f, 100_000f,
-                    listOf(100f, 250f, 500f, 1000f, 5000f, 10_000f),
-                    hint = "Type a value in m or km (25 m – 100 km), or tap a quick size.",
+            Text("Tool for L$activeLayer", style = MaterialTheme.typography.titleSmall)
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                listOf("Circle", "Points", "Freehand").forEachIndexed { i, label ->
+                    SegmentedButton(
+                        tool == i,
+                        {
+                            when (i) {
+                                0 -> {
+                                    freehand = false
+                                    if (activeLayer == 1) type = SiteType.CIRCLE
+                                    else {
+                                        ringTool = true
+                                        ringMin(activeLayer)?.let { applyRing(activeLayer, ringRadius[activeLayer] ?: (it + 100f)) }
+                                    }
+                                }
+                                1 -> { freehand = false; ringTool = false; if (activeLayer == 1) type = SiteType.POLYGON }
+                                else -> { freehand = true; ringTool = false }
+                            }
+                        },
+                        SegmentedButtonDefaults.itemShape(i, 3),
+                    ) { Text(label) }
+                }
+            }
+            Spacer(Modifier.padding(4.dp))
+            when (tool) {
+                0 -> if (activeLayer == 1) {
+                    Text("Tap the map to set the centre, then choose the radius.", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    OutlinedButton(onClick = { useMyLocationAsCentre() }, modifier = Modifier.fillMaxWidth().heightIn(min = MinTouch)) {
+                        Icon(Icons.Filled.MyLocation, null); Spacer(Modifier.width(8.dp)); Text("Use my location as the centre")
+                    }
+                    Spacer(Modifier.padding(4.dp))
+                    DistanceInput(
+                        "Radius", radius, { radius = it; radiusEdits++ }, 25f, 100_000f,
+                        listOf(100f, 250f, 500f, 1000f, 5000f, 10_000f),
+                        hint = "Type a value in m or km (25 m – 100 km), or tap a quick size.",
+                    )
+                    androidx.compose.material3.Slider(
+                        value = radius.coerceIn(25f, 2000f),
+                        onValueChange = { radius = it.roundToInt().toFloat(); radiusEdits++ },
+                        valueRange = 25f..2000f,
+                    )
+                    Text("Slide for 25 m to 2 km. Type a larger value above.", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    val innerName = if (activeLayer == 2 || layer2.size < 3) "L1" else "L2"
+                    val min = ringMin(activeLayer)
+                    Text("Tap the map to place the ring centre. It can be inside the green zone, but the ring edge always stays outside $innerName.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (min == null) {
+                        Text("Set the site centre and draw L1 first.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    } else {
+                        val r = (ringRadius[activeLayer] ?: (min + 100f)).coerceAtLeast(min)
+                        DistanceInput(
+                            "Radius from the site centre", r, { applyRing(activeLayer, it.coerceAtLeast(min)) }, min, 100_000f,
+                            listOf(min + 50f, min + 100f, min + 200f, min + 500f, min + 1000f),
+                            hint = "At least ${formatDistance(min.toDouble())} (just outside $innerName). Tap a quick size or type a value.",
+                        )
+                        androidx.compose.material3.Slider(
+                            value = r.coerceIn(min, min + 2000f),
+                            onValueChange = { applyRing(activeLayer, it.roundToInt().toFloat()) },
+                            valueRange = min..(min + 2000f),
+                        )
+                        Text("Slide up to 2 km beyond $innerName, or type a larger value. The radius can't go below the point where the ring touches $innerName.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (ringCentre[activeLayer] != null) TextButton(onClick = {
+                            ringCentre.remove(activeLayer)
+                            ringMin(activeLayer)?.let { applyRing(activeLayer, ringRadius[activeLayer] ?: (it + 100f)) }
+                        }) { Text("Use the site centre again") }
+                    }
+                }
+                1 -> Text(
+                    "Tap the map to add corners. Drag a corner to move it. Use Undo or Clear on the map.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                else -> Text(
+                    "Press on the map and drag to draw the shape. Lift your finger to finish; you can then adjust the corners.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            Spacer(Modifier.padding(6.dp))
             layerWarnings.forEach {
                 Text("⚠ $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
@@ -285,6 +409,20 @@ fun SiteEditorScreen(vm: OwnerViewModel, siteId: String, onDone: () -> Unit) {
                 Text(if (advanced) "Hide advanced options" else "Advanced: outer warning zones, GPS tolerance, distances")
             }
             if (advanced) {
+            val minL2 = run { ringMin(2) }
+            OutlinedButton(
+                enabled = minL2 != null,
+                onClick = {
+                    ringMin(2)?.let { applyRing(2, it + 100f) }
+                    ringMin(3)?.let { applyRing(3, it + 200f) }
+                },
+                modifier = Modifier.fillMaxWidth().heightIn(min = MinTouch),
+            ) { Text("Create L2 and L3 zones automatically") }
+            Text(
+                "Adds an amber ring 100 m outside the site and a red ring 200 m further out. You can change them below.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.padding(4.dp))
             Text("Editing layer", style = MaterialTheme.typography.titleSmall)
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                 listOf(1 to "L1 · Site", 2 to "L2", 3 to "L3").forEachIndexed { i, (l, label) ->

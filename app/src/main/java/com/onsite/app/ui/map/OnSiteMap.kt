@@ -43,6 +43,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -223,7 +224,7 @@ fun OnSiteMap(
         }
     }
 
-    Box(modifier) {
+    Box(modifier.clipToBounds()) {
         AndroidView(factory = { mapView }, modifier = Modifier.matchParentSize())
         val labelMap = ready?.first
         if (labelMap != null && vertexLabels.isNotEmpty() && draftVertices.size <= 80) {
