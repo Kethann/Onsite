@@ -274,7 +274,8 @@ class SecurePrefs(context: Context) {
                 // Keystore key lost (e.g. after a backup restore): the encrypted
                 // file is unreadable, so start fresh rather than crash-looping.
                 Log.e("OnSite", "Encrypted prefs unreadable, resetting", e)
-                androidx.core.content.ContextCompat.deleteSharedPreferences(context, FILE)
+                if (android.os.Build.VERSION.SDK_INT >= 24) context.deleteSharedPreferences(FILE)
+                else java.io.File(context.applicationInfo.dataDir, "shared_prefs/$FILE.xml").delete()
                 create()
             }
         }
