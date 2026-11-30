@@ -116,8 +116,10 @@ service cloud.firestore {
     }
 
     // ---------------- app config (update checker) ----------------
+    // Public on purpose: only the newest version number, its download link and notes (the same link is public on
+    // GitHub). Phones must be able to find an update before anyone has logged in.
     match /appConfig/{docId} {
-      allow read: if signedIn();
+      allow read: if true;
       allow write: if false; // edit from the Firebase console
     }
   }
