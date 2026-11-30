@@ -77,15 +77,23 @@ object UpdateController {
     }
 
     /**
-     * Run at every app launch. If a newer version exists:
-     *  - install permission granted (the normal case after setup) -> download and
-     *    install it silently in the background, no dialog;
-     *  - permission not yet granted (e.g. still in setup) -> fall back to the
-     *    "Update available" dialog so it can still be installed with a tap.
+     * Run every time the app comes to the front. If a newer version exists:
+     *  - first try the quiet way (silent install when Android allows it);
+     *  - if that didn't finish the job (the app is still the old version 30 s later), or an earlier background
+     *    attempt already failed, or install permission is missing: show the "Update available" pop-up, so the worker
+     *    can always finish the update with a tap instead of seeing nothing.
      */
     suspend fun autoUpdateOrPrompt(context: Context) {
-        if (UpdateChecker.canInstall(context)) autoUpdate(context)
-        else checkNow(respectDismissed = true)
+        val info = UpdateChecker.check() ?: return
+        val prefs = AppGraph.prefs
+        val triedBefore = prefs.updateAttemptVersion == info.versionCode
+        if (UpdateChecker.canInstall(context) && !triedBefore) {
+            autoUpdate(context)
+            kotlinx.coroutines.delay(30_000) // an installed update restarts the app long before this
+            if (state.value is State.None && UpdateChecker.check() != null) state.value = State.Available(info)
+        } else if (state.value is State.None) {
+            state.value = State.Available(info)
+        }
     }
 
     fun dismiss() {
