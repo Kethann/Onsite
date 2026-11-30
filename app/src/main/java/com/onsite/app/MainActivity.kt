@@ -16,11 +16,12 @@ import com.onsite.app.ui.UpdatePrompt
 import com.onsite.app.ui.theme.OnSiteTheme
 
 class MainActivity : ComponentActivity() {
-    private val openAlerts = mutableStateOf(false)
+    /** Counts notification taps, so every tap (even a repeat) takes the owner to Alerts. */
+    private val openAlerts = mutableStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        openAlerts.value = intent?.getBooleanExtra(Notifications.EXTRA_OPEN_ALERTS, false) == true
+        if (intent?.getBooleanExtra(Notifications.EXTRA_OPEN_ALERTS, false) == true) openAlerts.value++
         setContent {
             OnSiteTheme {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -44,6 +45,6 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        openAlerts.value = intent.getBooleanExtra(Notifications.EXTRA_OPEN_ALERTS, false)
+        if (intent.getBooleanExtra(Notifications.EXTRA_OPEN_ALERTS, false)) openAlerts.value++
     }
 }

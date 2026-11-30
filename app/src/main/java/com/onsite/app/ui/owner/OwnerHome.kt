@@ -61,7 +61,7 @@ private val tabs = listOf(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun OwnerHome(openAlerts: Boolean, onSignedOut: () -> Unit, vm: OwnerViewModel = viewModel()) {
+fun OwnerHome(openAlerts: Int, onSignedOut: () -> Unit, vm: OwnerViewModel = viewModel()) {
     // First page for an owner: check everything and allow it in one go; skipped when everything is already allowed.
     val gatePerms = com.onsite.app.ui.common.rememberPermissionState(com.onsite.app.core.PermissionHub.owner)
     var gateSeen by remember { mutableStateOf(com.onsite.app.core.AppGraph.prefs.ownerPermissionsSeen) }
@@ -95,13 +95,15 @@ fun OwnerHome(openAlerts: Boolean, onSignedOut: () -> Unit, vm: OwnerViewModel =
         Notifications.createChannels(context) // role is OWNER by now → adds the alert channels
         OwnerAlertService.sync(context)
     }
-    LaunchedEffect(openAlerts) { if (openAlerts) nav.navigate("alerts") { launchSingleTop = true } }
-
+    // One way to move between the main screens, so every tap lands where it says (no half-restored back stacks).
     fun goTab(r: String) = nav.navigate(r) {
-        popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+        popUpTo(nav.graph.findStartDestination().id)
         launchSingleTop = true
-        restoreState = true
     }
+    fun openMap(workerId: String?) = goTab(if (workerId.isNullOrBlank()) "map" else "map?focus=$workerId")
+
+    // A tap on an alert notification always opens the Alerts list, every time (also when the app was closed).
+    LaunchedEffect(openAlerts) { if (openAlerts > 0) goTab("alerts") }
 
     Scaffold(
         topBar = {
@@ -150,7 +152,7 @@ fun OwnerHome(openAlerts: Boolean, onSignedOut: () -> Unit, vm: OwnerViewModel =
         snackbarHost = { SnackbarHost(snackbar) },
     ) { pad ->
         AlertPopupHost(
-            onViewOnMap = { wid -> nav.navigate("map?focus=$wid") { launchSingleTop = true } },
+            onViewOnMap = { wid -> openMap(wid) },
             onOpenAlerts = { goTab("alerts") },
             onRead = vm::markRead,
             onLiveStatus = { vm.requestLive(it) },
@@ -160,14 +162,14 @@ fun OwnerHome(openAlerts: Boolean, onSignedOut: () -> Unit, vm: OwnerViewModel =
         NavHost(nav, startDestination = "overview", modifier = Modifier.weight(1f)) {
             composable("overview") {
                 OverviewScreen(vm,
-                    onWorkerClick = { nav.navigate("map?focus=$it") { launchSingleTop = true } },
+                    onWorkerClick = { openMap(it) },
                     onAddWorker = { nav.navigate("workers?add=true") })
             }
             composable(
                 "map?focus={focus}",
                 arguments = listOf(navArgument("focus") { type = NavType.StringType; nullable = true; defaultValue = null }),
             ) { e -> MapScreen(vm, focusWorkerId = e.arguments?.getString("focus")) }
-            composable("alerts") { AlertsScreen(vm, onAlertClick = { wid -> nav.navigate("map?focus=$wid") }) }
+            composable("alerts") { AlertsScreen(vm, onAlertClick = { wid -> openMap(wid) }) }
             composable("sites") { SitesScreen(vm, onEdit = { nav.navigate("site/$it") }) }
             composable("site/{id}") { e -> SiteEditorScreen(vm, siteId = e.arguments?.getString("id")!!, onDone = { nav.popBackStack() }) }
             composable(

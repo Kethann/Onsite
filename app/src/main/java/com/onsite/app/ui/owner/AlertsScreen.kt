@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BatteryAlert
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExitToApp
 import androidx.compose.material.icons.filled.Login
 import androidx.compose.material.icons.filled.Layers
@@ -91,6 +92,7 @@ private enum class AlertFilter(val label: String, val types: Set<AlertType>?) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun AlertsScreen(vm: OwnerViewModel, onAlertClick: (String) -> Unit) {
+    var confirmClear by rememberSaveable { mutableStateOf(false) }
     val alerts by vm.alerts.collectAsState()
     var filter by rememberSaveable { mutableStateOf(AlertFilter.ALL) }
 
@@ -101,8 +103,16 @@ fun AlertsScreen(vm: OwnerViewModel, onAlertClick: (String) -> Unit) {
     val list = all.filter { filter.types == null || it.type in filter.types!! }
     val groups = list.groupBy { dayLabel(it.createdAt) }
 
+    if (confirmClear) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { confirmClear = false },
+        title = { Text("Remove all alerts?") },
+        text = { Text("This clears the whole list and the alerts waiting in your notification bar. New alerts will still arrive.") },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = { confirmClear = false; vm.clearAlerts() }) { Text("Remove all") } },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = { confirmClear = false }) { Text("Cancel") } },
+    )
     Column(Modifier.fillMaxSize()) {
-        LazyRow(
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        LazyRow(modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -111,6 +121,10 @@ fun AlertsScreen(vm: OwnerViewModel, onAlertClick: (String) -> Unit) {
                 FilterChip(selected = filter == f, onClick = { filter = f }, label = { Text("${f.label} ($count)") },
                     modifier = Modifier.heightIn(min = 48.dp))
             }
+        }
+        if (all.isNotEmpty()) androidx.compose.material3.TextButton(
+            onClick = { confirmClear = true }, modifier = Modifier.padding(end = 8.dp),
+        ) { Text("Clear all") }
         }
         if (list.isEmpty()) {
             EmptyState(Icons.Filled.NotificationsNone, "No alerts", "Zone exits, devices switched off and other events will show up here.")
@@ -126,8 +140,30 @@ fun AlertsScreen(vm: OwnerViewModel, onAlertClick: (String) -> Unit) {
                     )
                 }
                 items(items, key = { it.id }) { a ->
-                    AlertRow(a, onClick = { a.workerId?.let(onAlertClick) })
-                    HorizontalDivider(Modifier.padding(start = 64.dp))
+                    val dismiss = androidx.compose.material3.rememberSwipeToDismissBoxState(
+                        confirmValueChange = { v ->
+                            if (v != androidx.compose.material3.SwipeToDismissBoxValue.Settled) { vm.deleteAlert(a.id); true } else false
+                        },
+                    )
+                    androidx.compose.material3.SwipeToDismissBox(
+                        state = dismiss,
+                        modifier = Modifier.animateItem(),
+                        backgroundContent = {
+                            Row(
+                                Modifier.fillMaxSize().background(StatusColors.Red).padding(horizontal = 20.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Icon(Icons.Filled.Delete, "Remove", tint = androidx.compose.ui.graphics.Color.White)
+                                Icon(Icons.Filled.Delete, null, tint = androidx.compose.ui.graphics.Color.White)
+                            }
+                        },
+                    ) {
+                        Column(Modifier.background(MaterialTheme.colorScheme.background)) {
+                            AlertRow(a, onClick = { vm.markRead(a.id); a.workerId?.let(onAlertClick) })
+                            HorizontalDivider(Modifier.padding(start = 64.dp))
+                        }
+                    }
                 }
             }
         }

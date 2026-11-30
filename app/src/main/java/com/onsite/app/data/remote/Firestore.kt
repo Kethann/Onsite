@@ -31,6 +31,7 @@ object Paths {
     fun workers(db: FirebaseFirestore, ownerId: String) = owner(db, ownerId).collection("workers")
     fun alerts(db: FirebaseFirestore, ownerId: String) = owner(db, ownerId).collection("alerts")
     fun devices(db: FirebaseFirestore, ownerId: String) = owner(db, ownerId).collection("devices")
+    fun schedule(db: FirebaseFirestore, ownerId: String) = owner(db, ownerId).collection("meta").document("schedule")
     fun deviceConfig(db: FirebaseFirestore, ownerId: String) = owner(db, ownerId).collection("meta").document("deviceConfig")
     fun locations(db: FirebaseFirestore, ownerId: String, workerId: String) =
         workers(db, ownerId).document(workerId).collection("locations")

@@ -227,7 +227,9 @@ class OwnerRepository(
     }
 
     /** Keep "read" sticky: a locally-read alert stays read even if the server copy lags. */
-    private suspend fun mergeAlerts(remote: List<AlertEventEntity>) {
+    private suspend fun mergeAlerts(all: List<AlertEventEntity>) {
+        val dismissed = com.onsite.app.core.AppGraph.prefs.dismissedAlertIds
+        val remote = all.filter { it.id !in dismissed }
         if (remote.isEmpty()) return
         val locallyRead = db.alertDao().readIdsAmong(remote.map { it.id }).toSet()
         db.alertDao().upsertAll(remote.map { if (it.id in locallyRead) it.copy(read = true) else it })
@@ -238,7 +240,8 @@ class OwnerRepository(
         // Not a "newer than the last one" time check: workers' phone clocks can be wrong, which used to hide alerts.
         // Each alert id is shown once (OwnerAlerts keeps the list), and only the last 48 h of unread ones count.
         val cutoff = System.currentTimeMillis() - 48 * 60 * 60_000L
-        val toShow = alerts.filter { !it.read && it.createdAt > cutoff }.sortedBy { it.createdAt }
+        val dismissed = com.onsite.app.core.AppGraph.prefs.dismissedAlertIds
+        val toShow = alerts.filter { it.id !in dismissed && !it.read && it.createdAt > cutoff }.sortedBy { it.createdAt }
             .let { if (it.size > 6) it.takeLast(6) else it } // never a flood after a long gap
         if (toShow.isEmpty()) return
         OwnerAlerts.deliver(context, toShow)
@@ -294,6 +297,8 @@ class OwnerRepository(
         val fs = FirebaseProvider.db() ?: return
         val uid = ownerId ?: return
         val now = System.currentTimeMillis()
+        // Outside tracking hours phones are quiet on purpose: not "offline".
+        if (!prefs.schedule.isActive(now)) return
         val workers = Paths.workers(fs, uid).get(Source.SERVER).await().documents
             .mapNotNull { Mappers.workerFromDoc(uid, it) }
             .filter { it.deviceUid != null && it.lastUpdate != null }
@@ -451,6 +456,7 @@ class OwnerRepository(
         val uid = ownerId ?: return
         val unread = db.alertDao().unreadIds()
         db.alertDao().markAllRead()
+        unread.forEach { com.onsite.app.notifications.Notifications.cancelOwnerAlert(context, it) }
         if (isDemo || unread.isEmpty()) return
         val fs = FirebaseProvider.db() ?: return
         runCatching {
@@ -460,8 +466,26 @@ class OwnerRepository(
         }.onFailure { L.w("markAllAlertsRead remote failed", it) }
     }
 
+    /** Removes alerts from this phone (and the server), and clears their status-bar notifications. */
+    suspend fun deleteAlerts(ids: List<String>) {
+        if (ids.isEmpty()) return
+        com.onsite.app.core.AppGraph.prefs.dismissedAlertIds = com.onsite.app.core.AppGraph.prefs.dismissedAlertIds + ids
+        ids.forEach { db.alertDao().delete(it); com.onsite.app.notifications.Notifications.cancelOwnerAlert(context, it) }
+        if (isDemo) return
+        val fs = FirebaseProvider.db() ?: return
+        val uid = ownerId ?: return
+        runCatching {
+            ids.chunked(400).forEach { chunk ->
+                fs.batch().apply { chunk.forEach { delete(Paths.alerts(fs, uid).document(it)) } }.commit().await()
+            }
+        }.onFailure { L.w("deleteAlerts remote failed", it) }
+    }
+
+    suspend fun clearAlerts() = deleteAlerts(db.alertDao().allIds())
+
     suspend fun markAlertRead(id: String) {
         db.alertDao().markRead(id)
+        com.onsite.app.notifications.Notifications.cancelOwnerAlert(context, id)
         if (isDemo || id.startsWith("test-")) return
         val fs = FirebaseProvider.db() ?: return
         val uid = ownerId ?: return
@@ -509,6 +533,27 @@ class OwnerRepository(
         Paths.deviceConfig(FirebaseProvider.requireDb(), uid).set(
             mapOf("smsNumber" to cfg.smsNumber, "offlineThresholdMin" to cfg.offlineThresholdMin),
         ).await()
+    }
+
+    // ---------------- tracking hours ----------------
+
+    suspend fun loadSchedule(): com.onsite.app.schedule.TrackingSchedule {
+        val local = prefs.schedule
+        if (isDemo) return local
+        val fs = FirebaseProvider.db() ?: return local
+        val uid = ownerId ?: return local
+        return runCatching {
+            val d = Paths.schedule(fs, uid).get().await()
+            if (d.exists()) com.onsite.app.schedule.TrackingSchedule.fromMap(d.data).also { prefs.schedule = it } else local
+        }.getOrDefault(local)
+    }
+
+    /** Saved on the server for every worker phone; they pick it up within a few minutes. */
+    suspend fun saveSchedule(s: com.onsite.app.schedule.TrackingSchedule) {
+        prefs.schedule = s
+        if (isDemo) return
+        val uid = ownerId ?: return
+        Paths.schedule(FirebaseProvider.requireDb(), uid).set(s.toMap()).await()
     }
 
     companion object {

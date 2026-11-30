@@ -145,6 +145,15 @@ interface AlertDao {
     @Query("SELECT MAX(createdAt) FROM alert_events")
     suspend fun newestCreatedAt(): Long?
 
+    @Query("DELETE FROM alert_events WHERE id = :id")
+    suspend fun delete(id: String)
+
+    @Query("SELECT id FROM alert_events")
+    suspend fun allIds(): List<String>
+
+    @Query("DELETE FROM alert_events")
+    suspend fun deleteAll()
+
     @Upsert suspend fun upsertAll(alerts: List<AlertEventEntity>)
 
     @Query("SELECT EXISTS(SELECT 1 FROM alert_events WHERE id = :id)")

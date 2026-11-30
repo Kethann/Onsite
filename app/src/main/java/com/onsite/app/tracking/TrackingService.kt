@@ -54,6 +54,7 @@ class TrackingService : LifecycleService() {
     private val sampleLock = Mutex()
     private var loopJob: Job? = null
     private var locateListener: com.google.firebase.firestore.ListenerRegistration? = null
+    private var scheduleListener: com.google.firebase.firestore.ListenerRegistration? = null
 
     private val providerReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -87,10 +88,13 @@ class TrackingService : LifecycleService() {
             ACTION_TICK -> lifecycleScope.launch { sampleIfDue(force = false) }
             ACTION_SAMPLE_NOW -> lifecycleScope.launch { sampleIfDue(force = true) }
             ACTION_BORDER -> {
-                prefs.borderLiveUntil = System.currentTimeMillis() + BORDER_LIVE_HOLD_MS
-                loopJob?.cancel()
-                loopJob = lifecycleScope.launch { loop() }
-                lifecycleScope.launch { sampleIfDue(force = true) }
+                // Outside tracking hours a border crossing only sends one alert (no live mode, no trail).
+                if (trackingOn()) {
+                    prefs.borderLiveUntil = System.currentTimeMillis() + BORDER_LIVE_HOLD_MS
+                    loopJob?.cancel()
+                    loopJob = lifecycleScope.launch { loop() }
+                }
+                lifecycleScope.launch { sampleIfDue(force = true, source = Source.BORDER) }
             }
         }
         if (loopJob?.isActive != true) loopJob = lifecycleScope.launch { loop() }
@@ -105,6 +109,7 @@ class TrackingService : LifecycleService() {
     override fun onDestroy() {
         runCatching { unregisterReceiver(providerReceiver) }
         locateListener?.remove(); locateListener = null
+        scheduleListener?.remove(); scheduleListener = null
         stopSoftWatch()
         _running.value = false
         L.w("TrackingService destroyed")
@@ -179,15 +184,32 @@ class TrackingService : LifecycleService() {
                     if (until > nowMs) {
                         loopJob?.cancel()
                         loopJob = lifecycleScope.launch { loop() }
-                        lifecycleScope.launch { sampleIfDue(force = true) }
+                        lifecycleScope.launch { sampleIfDue(force = true, source = Source.OWNER) }
                     }
                 }
                 val at = snap.getLong("locateRequestAt") ?: return@addSnapshotListener
                 if (at <= prefs.lastLocateHandledAt) return@addSnapshotListener
                 prefs.lastLocateHandledAt = at
                 if (System.currentTimeMillis() - at > LIVE_REQUEST_MAX_AGE_MS) return@addSnapshotListener
-                lifecycleScope.launch { sampleIfDue(force = true) }
+                lifecycleScope.launch { sampleIfDue(force = true, source = Source.OWNER) }
             }
+        watchSchedule(fs, owner)
+    }
+
+    /** The owner's tracking hours: applied the moment they change (the phone also re-reads them on every sync). */
+    private fun watchSchedule(fs: com.google.firebase.firestore.FirebaseFirestore, owner: String) {
+        if (scheduleListener != null) return
+        scheduleListener = com.onsite.app.data.remote.Paths.schedule(fs, owner).addSnapshotListener { snap, err ->
+            if (err != null || snap == null || snap.metadata.isFromCache && !snap.exists()) return@addSnapshotListener
+            val new = if (snap.exists()) com.onsite.app.schedule.TrackingSchedule.fromMap(snap.data)
+            else com.onsite.app.schedule.TrackingSchedule()
+            if (new == prefs.schedule) return@addSnapshotListener
+            prefs.schedule = new
+            L.i("Tracking hours changed: ${new.summary()}")
+            loopJob?.cancel()
+            loopJob = lifecycleScope.launch { loop() }
+            HeartbeatScheduler.schedule(this, currentIntervalMs())
+        }
     }
 
     /**
@@ -223,6 +245,7 @@ class TrackingService : LifecycleService() {
     }
 
     private suspend fun onSoftFix(lat: Double, lng: Double) {
+        if (!trackingOn()) return // outside tracking hours only the border rings report (cheaper)
         val site = prefs.siteId?.let { AppGraph.db.siteDao().get(it) } ?: return
         val eval = site.evaluate(lat, lng)
         if (eval.distanceToBoundaryM > NEAR_BORDER_M) return
@@ -242,6 +265,7 @@ class TrackingService : LifecycleService() {
     private suspend fun loop() {
         while (lifecycleScope.isActive) {
             sampleIfDue(force = false)
+            if (!trackingOn()) { delay(currentIntervalMs()); continue } // idle until tracking hours start
             val wait = (prefs.lastSampleAt + currentIntervalMs() - System.currentTimeMillis())
                 .coerceIn(30_000L, currentIntervalMs())
             delay(wait)
@@ -252,18 +276,35 @@ class TrackingService : LifecycleService() {
      * Live mode: once the worker is beyond the outermost (red) line, the owner needs to see where they are,
      * so we take a fix about every 30 s (every 2 min if the battery is nearly flat) until they are back inside.
      */
-    private fun isLive(): Boolean =
+    /** True during the owner's tracking hours, a "Track now" timer, or while the owner follows live. */
+    private fun trackingOn(now: Long = System.currentTimeMillis()): Boolean =
+        prefs.schedule.isActive(now) || now < prefs.liveUntil
+
+    private fun isLive(): Boolean = trackingOn() && (
         System.currentTimeMillis() < maxOf(prefs.liveUntil, prefs.borderLiveUntil) ||
-            prefs.lastLayer >= 4 || (prefs.lastLayer == 0 && prefs.lastZoneStatus == ZoneStatus.OUTSIDE.name)
+            prefs.lastLayer >= 4 || (prefs.lastLayer == 0 && prefs.lastZoneStatus == ZoneStatus.OUTSIDE.name))
 
     fun currentIntervalMs(): Long {
+        val nowMs = System.currentTimeMillis()
+        // Outside tracking hours: sleep until they start (checked at least every 30 min, never faster than 1 min).
+        if (!trackingOn(nowMs)) return prefs.schedule.msUntilActive(nowMs).coerceIn(60_000L, OFF_HOURS_CHECK_MS)
         val b = DeviceStatus.battery(this)
         if (isLive()) return if (!b.charging && b.percent <= BATTERY_LOW) LIVE_LOW_BATTERY_MS else LIVE_INTERVAL_MS
         return intervalMinutes(b.percent, b.charging) * 60_000L
     }
 
-    internal suspend fun sampleIfDue(force: Boolean) = sampleLock.withLock {
+    /** Where a sample request came from. Outside tracking hours only the owner and the border rings may ask. */
+    enum class Source { REGULAR, OWNER, BORDER }
+
+    internal suspend fun sampleIfDue(force: Boolean, source: Source = Source.REGULAR) = sampleLock.withLock {
         val now = System.currentTimeMillis()
+        val offHours = !trackingOn(now)
+        val ownerAsked = force && source == Source.OWNER // "Locate now" always works, even outside tracking hours
+        val borderAlertOnly = offHours && !ownerAsked && force && source == Source.BORDER && prefs.schedule.borderAlerts
+        if (offHours && !ownerAsked && !borderAlertOnly) {
+            HeartbeatScheduler.schedule(this, currentIntervalMs())
+            return@withLock
+        }
         val interval = currentIntervalMs()
         val due = prefs.lastSampleAt + interval - minOf(DUE_TOLERANCE_MS, interval / 2)
         if (!force && now < due) return@withLock
@@ -271,7 +312,7 @@ class TrackingService : LifecycleService() {
         val pm = getSystemService(PowerManager::class.java)
         val wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "OnSite:sample").apply { acquire(90_000L) }
         try {
-            sample(now)
+            sample(now, borderOnly = borderAlertOnly)
         } catch (e: Exception) {
             L.e("sample failed", e)
         } finally {
@@ -281,13 +322,15 @@ class TrackingService : LifecycleService() {
         }
     }
 
-    private suspend fun sample(now: Long) {
+    private suspend fun sample(now: Long, borderOnly: Boolean = false) {
         val battery = DeviceStatus.battery(this)
-        checkPermission()
-        checkSettingsDrift()
-        checkLocationToggle()
-        checkBattery(battery.percent, battery.charging)
-        checkConnectivity(now)
+        if (!borderOnly) {
+            checkPermission()
+            checkSettingsDrift()
+            checkLocationToggle()
+            checkBattery(battery.percent, battery.charging)
+            checkConnectivity(now)
+        }
 
         val site: SiteEntity? = prefs.siteId?.let { AppGraph.db.siteDao().get(it) }
         if (!locations.hasForegroundPermission() || !locations.isLocationEnabled()) return
@@ -312,6 +355,12 @@ class TrackingService : LifecycleService() {
         if (eval != null && eval.distanceToBoundaryM <= NEAR_BORDER_M) prefs.borderLiveUntil = now + BORDER_LIVE_HOLD_MS
         val zone = eval?.status?.toZone() ?: ZoneStatus.UNKNOWN
 
+        if (borderOnly) {
+            // Outside tracking hours: no location is stored or uploaded; only a crossing sends its one alert.
+            val layer = site?.layerOf(fix.lat, fix.lng)
+            if (layer != null) handleLayerTransition(layer, eval, fix) else handleZoneTransition(zone, eval, fix)
+            return
+        }
         outbox.enqueueLocation(
             LocationEventEntity(
                 id = UUID.randomUUID().toString(),
@@ -467,6 +516,7 @@ class TrackingService : LifecycleService() {
         const val LIVE_LOW_BATTERY_MS = 2 * 60_000L
         const val LIVE_REQUEST_MAX_AGE_MS = 15 * 60_000L
         private const val DUE_TOLERANCE_MS = 30_000L
+        private const val OFF_HOURS_CHECK_MS = 30 * 60_000L
         private const val PRECISE_FIX_M = 25f
         private const val PENDING_WINDOW_MS = 15 * 60_000L
         private const val NO_FIX_ALERT_MS = 30 * 60_000L

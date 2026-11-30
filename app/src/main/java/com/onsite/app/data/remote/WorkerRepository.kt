@@ -114,6 +114,10 @@ class WorkerRepository(
             cfg.getString("smsNumber")?.let { prefs.smsNumber = it }
             cfg.getLong("offlineThresholdMin")?.let { prefs.offlineThresholdMin = it.toInt() }
         }.onFailure { L.w("deviceConfig pull failed", it) }
+        runCatching {
+            val d = Paths.schedule(fs, ownerId).get(Source.SERVER).await()
+            prefs.schedule = if (d.exists()) com.onsite.app.schedule.TrackingSchedule.fromMap(d.data) else com.onsite.app.schedule.TrackingSchedule()
+        }.onFailure { L.w("schedule pull failed", it) }
         return true
     }
 

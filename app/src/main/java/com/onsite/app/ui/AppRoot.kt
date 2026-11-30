@@ -51,7 +51,7 @@ import kotlinx.coroutines.launch
 
 /** Top-level router: access code → (owner dashboard) or (worker setup | locked tracking screen). */
 @Composable
-fun AppRoot(openAlerts: Boolean) {
+fun AppRoot(openAlerts: Int) {
     val prefs = AppGraph.prefs
     val changes by prefs.changes.collectAsState()
     val scope = rememberCoroutineScope()

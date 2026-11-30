@@ -45,7 +45,7 @@ class OwnerViewModel(app: Application) : AndroidViewModel(app) {
             ws?.let { list ->
                 val byId = ss.associateBy { it.id }
                 WorkerStatusCalculator.sortForAttention(
-                    list.map { WorkerStatusCalculator.compute(it, it.siteId?.let(byId::get), now, off) }
+                    list.map { WorkerStatusCalculator.compute(it, it.siteId?.let(byId::get), now, off, offDuty = !prefs.schedule.isActive(now)) }
                 )
             }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
@@ -156,6 +156,28 @@ class OwnerViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun loadTrail(workerId: String, sinceMs: Long): List<OwnerRepository.TrailPoint> =
         runCatching { repo.trail(workerId, sinceMs) }.getOrDefault(emptyList())
 
+    private val _schedule = MutableStateFlow(prefs.schedule)
+    /** The tracking hours currently saved (all workers). */
+    val schedule: StateFlow<com.onsite.app.schedule.TrackingSchedule> = _schedule
+    init { viewModelScope.launch { _schedule.value = repo.loadSchedule() } }
+
+    /** Saves the hours; [done] gets null on success or a plain-language problem. */
+    fun saveSchedule(s: com.onsite.app.schedule.TrackingSchedule, done: (String?) -> Unit = {}) {
+        s.validationError()?.let { done(it); return }
+        viewModelScope.launch {
+            try {
+                repo.saveSchedule(s)
+                _schedule.value = s
+                _messages.emit("Tracking hours saved. Phones update within a few minutes.")
+                done(null)
+            } catch (e: Exception) {
+                done("Couldn't save. Check the internet and try again.")
+            }
+        }
+    }
+
+    fun deleteAlert(id: String) = launchAction { repo.deleteAlerts(listOf(id)) }
+    fun clearAlerts() = launchAction("All alerts removed") { repo.clearAlerts() }
     fun markRead(id: String) = launchAction { repo.markAlertRead(id) }
 
     companion object { const val AUTO_REFRESH_MS = 30_000L }

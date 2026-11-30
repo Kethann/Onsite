@@ -96,6 +96,7 @@ fun OverviewScreen(vm: OwnerViewModel, onWorkerClick: (String) -> Unit, onAddWor
     PullToRefreshBox(isRefreshing = refreshing, onRefresh = { vm.refresh() }, modifier = Modifier.fillMaxSize()) {
         LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
             item { SummaryRow(all) }
+            item { TrackingHoursCard(vm) }
             if (all.size >= SEARCH_THRESHOLD) {
                 item {
                     OutlinedTextField(

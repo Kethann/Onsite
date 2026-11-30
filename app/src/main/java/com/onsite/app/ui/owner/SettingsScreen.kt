@@ -75,6 +75,7 @@ fun SettingsScreen(vm: OwnerViewModel, onSignedOut: () -> Unit) {
                 if (vm.isDemo) Text("Demo mode — data stays on this phone.", style = MaterialTheme.typography.bodySmall)
             }
         }
+        TrackingHoursCard(vm)
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp)) {
                 Text("SMS & offline", style = MaterialTheme.typography.titleMedium)

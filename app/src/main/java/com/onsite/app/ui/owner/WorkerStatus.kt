@@ -27,7 +27,7 @@ object WorkerStatusCalculator {
 
     const val LOW_BATTERY = 15
 
-    fun compute(worker: WorkerEntity, site: SiteEntity?, now: Long, offlineThresholdMin: Int): WorkerStatus {
+    fun compute(worker: WorkerEntity, site: SiteEntity?, now: Long, offlineThresholdMin: Int, offDuty: Boolean = false): WorkerStatus {
         val eval = if (site != null && worker.lastLat != null && worker.lastLng != null)
             runCatching { site.evaluate(worker.lastLat, worker.lastLng) }.getOrNull() else null
         val signed = eval?.signedDistanceM
@@ -47,6 +47,7 @@ object WorkerStatusCalculator {
             worker.deviceUid == null -> s(Dot.GREY, "Not paired yet")
             site == null -> s(Dot.GREY, "No site assigned")
             worker.lastUpdate == null -> s(Dot.GREY, "Waiting for first update")
+            offline && offDuty -> s(Dot.GREY, "Off duty (outside tracking hours)")
             offline -> s(Dot.RED, "Offline for ${formatAge(ageMin!!)}")
             worker.gpsEnabled == false -> s(Dot.RED, "Location turned off")
             eval?.status == GeofenceMath.Status.OUTSIDE && layer == 2 -> s(Dot.AMBER, "Amber zone (L2)")
