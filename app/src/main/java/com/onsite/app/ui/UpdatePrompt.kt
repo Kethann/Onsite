@@ -108,19 +108,27 @@ fun UpdatePrompt() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val state by UpdateController.state.collectAsState()
-    // On every return to the app (not only a cold start): pick up the owner's "please update" ask and act on it.
+    // While the app is on screen (login, setup or the worker screen alike): pick up the owner's "please update" ask
+    // straight away and re-check about every 45 s, so a push shows a pop-up without anyone reopening the app.
     androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
         val job = scope.launch {
-            val prefs = AppGraph.prefs
-            if (prefs.role == com.onsite.app.core.Role.WORKER && prefs.isPaired) {
-                runCatching { AppGraph.workerRepository.refreshFromServer() }
+            var first = true
+            while (true) {
+                val prefs = AppGraph.prefs
+                if (prefs.role == com.onsite.app.core.Role.WORKER && prefs.isPaired) {
+                    runCatching { AppGraph.workerRepository.refreshFromServer() }
+                }
+                var shown = false
+                if (prefs.updatePushAt > prefs.updatePushHandledAt) {
+                    prefs.updatePushHandledAt = prefs.updatePushAt
+                    // The owner asked: show the pop-up now, even if "Later" was tapped before.
+                    shown = UpdateController.state.value !is UpdateController.State.None ||
+                        UpdateController.checkNow(respectDismissed = false)
+                }
+                if (first && !shown) launch { UpdateController.autoUpdateOrPrompt(context) }
+                first = false
+                kotlinx.coroutines.delay(45_000)
             }
-            if (prefs.updatePushAt > prefs.updatePushHandledAt) {
-                prefs.updatePushHandledAt = prefs.updatePushAt
-                // The owner asked: show the pop-up now, even if "Later" was tapped before.
-                if (UpdateController.checkNow(respectDismissed = false)) return@launch
-            }
-            UpdateController.autoUpdateOrPrompt(context)
         }
         onPauseOrDispose { job.cancel() }
     }
