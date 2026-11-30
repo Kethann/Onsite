@@ -80,6 +80,16 @@ service cloud.firestore {
         }
       }
 
+      // Supervisor PIN of each worker phone. The phone may WRITE it (so the owner can see it);
+      // only the owner can READ it, so the worker can never look it up.
+      match /workerPins/{workerId} {
+        allow read, delete: if isOwner(ownerId);
+        allow create, update: if isOwner(ownerId)
+          || (isDeviceOf(ownerId, workerId)
+              && request.resource.data.pin is string
+              && request.resource.data.pin.size() >= 4 && request.resource.data.pin.size() <= 8);
+      }
+
       match /alerts/{alertId} {
         allow read, delete: if isOwner(ownerId);
         allow create: if isOwner(ownerId)

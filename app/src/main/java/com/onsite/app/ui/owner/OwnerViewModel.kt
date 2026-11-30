@@ -117,6 +117,7 @@ class OwnerViewModel(app: Application) : AndroidViewModel(app) {
     fun markAllRead() = launchAction { repo.markAllAlertsRead() }
 
     suspend fun loadConfig() = repo.loadDeviceConfig()
+    suspend fun loadWorkerPin(workerId: String): String? = runCatching { repo.workerPin(workerId) }.getOrNull()
     fun saveConfig(sms: String, offlineMin: Int) = launchAction("Settings saved") {
         repo.saveDeviceConfig(OwnerRepository.DeviceConfig(sms.trim(), offlineMin))
         offlineThreshold.value = offlineMin

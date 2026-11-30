@@ -69,23 +69,10 @@ fun PairingScreen(vm: WorkerViewModel, step: String, onPaired: () -> Unit) {
     val camLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { camGranted = it }
 
     if (state is PairState.Success) {
-        LaunchedEffect(Unit) { AppGraph.prefs.pendingPairCode = null }
-        val p = (state as PairState.Success).pairing
-        Column(
-            Modifier.fillMaxSize().padding(24.dp),
-            verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Icon(Icons.Filled.CheckCircle, null, Modifier.height(72.dp), tint = MaterialTheme.colorScheme.primary)
-            Spacer(Modifier.height(16.dp))
-            Text("Phone linked", style = MaterialTheme.typography.headlineSmall)
-            Spacer(Modifier.height(8.dp))
-            Text(
-                listOfNotNull(p.workerName.ifBlank { null }, p.siteName?.let { "Site: $it" })
-                    .joinToString("\n"),
-                textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge,
-            )
-            Spacer(Modifier.height(32.dp))
-            Button(onClick = onPaired, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Continue setup") }
+        // Linked: go straight on, no extra "Continue" tap.
+        LaunchedEffect(Unit) { AppGraph.prefs.pendingPairCode = null; onPaired() }
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+            CircularProgressIndicator()
         }
         return
     }

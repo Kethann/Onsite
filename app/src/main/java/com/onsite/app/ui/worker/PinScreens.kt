@@ -59,7 +59,7 @@ private fun PinField(value: String, onChange: (String) -> Unit, label: String) {
 
 /** Supervisor chooses the PIN during setup. Only a salted SHA-256 hash is stored. */
 @Composable
-fun SetPinScreen(step: String, onSet: (String) -> Unit) {
+fun SetPinScreen(step: String, saving: Boolean = false, serverError: String? = null, onSet: (String) -> Unit) {
     var pin by rememberSaveable { mutableStateOf("") }
     var confirm by rememberSaveable { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
@@ -73,16 +73,17 @@ fun SetPinScreen(step: String, onSet: (String) -> Unit) {
         Spacer(Modifier.height(8.dp))
         Text(
             "Supervisor: choose a 4–8 digit PIN. It's needed to turn off device protection or unlink this phone. " +
-                "Don't share it with the worker.",
+                "Your owner can also see it in the OnSite owner app. Don't share it with the worker.",
             style = MaterialTheme.typography.bodyLarge,
         )
         Spacer(Modifier.height(24.dp))
         PinField(pin, { pin = it; error = null }, "New PIN")
         Spacer(Modifier.height(12.dp))
         PinField(confirm, { confirm = it; error = null }, "Confirm PIN")
-        error?.let { Spacer(Modifier.height(8.dp)); Text(it, color = MaterialTheme.colorScheme.error) }
+        (error ?: serverError)?.let { Spacer(Modifier.height(8.dp)); Text(it, color = MaterialTheme.colorScheme.error) }
         Spacer(Modifier.height(24.dp))
         Button(
+            enabled = !saving,
             onClick = {
                 error = when {
                     !PinHasher.isValidPin(pin) -> "PIN must be 4 to 8 digits."
@@ -93,7 +94,7 @@ fun SetPinScreen(step: String, onSet: (String) -> Unit) {
                 if (error == null) onSet(pin)
             },
             modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
-        ) { Text("Save PIN") }
+        ) { Text(if (saving) "Saving…" else "Save PIN") }
     }
 }
 

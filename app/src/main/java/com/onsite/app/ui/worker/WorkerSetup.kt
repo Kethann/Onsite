@@ -48,16 +48,16 @@ fun WorkerSetupFlow(vm: WorkerViewModel, onFinished: () -> Unit, onBack: () -> U
             else -> Step.DONE
         }
     }
-    val total = 3
+    val total = 2
     fun label(n: Int) = "Step $n of $total"
 
     when (step) {
         Step.CONSENT -> ConsentScreen(onAccept = { prefs.consentAcceptedAt = System.currentTimeMillis() }, onBack = onBack)
 
-        Step.PAIRING -> PairingScreen(vm, step = label(1), onPaired = { })
+        Step.PAIRING -> PairingScreen(vm, step = "Link this phone", onPaired = { })
 
         Step.PERMISSIONS -> StepScreen(
-            icon = Icons.Filled.AdminPanelSettings, step = label(2),
+            icon = Icons.Filled.AdminPanelSettings, step = label(1),
             title = "Allow what OnSite needs",
             body = "Tap \"Allow everything\" and follow the pop-ups. When asked about location, choose \"Allow all the time\". " +
                 "On the settings pages, turn the switch ON for OnSite, then come back.\n\n" +
@@ -68,7 +68,11 @@ fun WorkerSetupFlow(vm: WorkerViewModel, onFinished: () -> Unit, onBack: () -> U
             extra = { PermissionChecklist(perms) },
         )
 
-        Step.PIN -> SetPinScreen(step = label(3), onSet = { prefs.setPin(it) })
+        Step.PIN -> {
+            val saving by vm.pinSaving.collectAsState()
+            val pinError by vm.pinError.collectAsState()
+            SetPinScreen(step = label(2), saving = saving, serverError = pinError, onSet = { vm.savePin(it) })
+        }
 
         Step.DONE -> LaunchedEffect(Unit) {
             vm.completeSetup()

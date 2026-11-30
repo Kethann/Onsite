@@ -75,6 +75,23 @@ class WorkerViewModel(app: Application) : AndroidViewModel(app) {
         TrackingService.start(ctx, TrackingService.ACTION_SAMPLE_NOW)
     }
 
+    val pinSaving = MutableStateFlow(false)
+    val pinError = MutableStateFlow<String?>(null)
+
+    /** Sends the PIN to the owner first (needs internet), then stores it on this phone. */
+    fun savePin(pin: String) {
+        if (pinSaving.value) return
+        pinSaving.value = true; pinError.value = null
+        viewModelScope.launch {
+            try {
+                repo.uploadPin(pin)
+                prefs.setPin(pin)
+            } catch (e: Exception) {
+                pinError.value = "Couldn't send the PIN to your owner. Check your internet connection and try again."
+            } finally { pinSaving.value = false }
+        }
+    }
+
     fun checkPin(pin: String): SecurePrefs.PinResult = prefs.checkPin(pin)
 
     /** PIN-verified full reset: stop tracking, drop admin, wipe local data. */

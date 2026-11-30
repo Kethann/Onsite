@@ -294,6 +294,13 @@ class OwnerRepository(
         return w
     }
 
+    /** The PIN the worker's phone uploaded, or null if none yet / demo mode. */
+    suspend fun workerPin(workerId: String): String? {
+        val uid = ownerId ?: return null
+        if (isDemo) return null
+        return Paths.workerPin(FirebaseProvider.requireDb(), uid, workerId).get().await().getString("pin")
+    }
+
     suspend fun updateWorker(worker: WorkerEntity, name: String, phone: String, siteId: String?) {
         val uid = ownerId ?: return
         val updated = worker.copy(name = name.trim(), phone = phone.trim(), siteId = siteId)

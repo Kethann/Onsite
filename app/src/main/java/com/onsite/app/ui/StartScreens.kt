@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -116,11 +117,25 @@ fun WorkerCodeScreen(onWorkerCode: (String) -> Unit, onBack: () -> Unit) {
         Icon(Icons.Filled.Key, null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.primary)
         Text("Enter your code", style = MaterialTheme.typography.headlineMedium)
         Text(
-            "Type the code your supervisor gave you, or scan the QR code.",
+            "Scan the QR code your supervisor shows you.",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
-        Spacer(Modifier.height(28.dp))
+        Spacer(Modifier.height(24.dp))
+        Button(
+            onClick = {
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) scanning = true
+                else camLauncher.launch(Manifest.permission.CAMERA)
+            },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
+        ) {
+            Icon(Icons.Filled.QrCodeScanner, null)
+            Spacer(Modifier.width(8.dp))
+            Text("Scan QR code")
+        }
+        Spacer(Modifier.height(16.dp))
+        Text("or type the code", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(8.dp))
         OutlinedTextField(
             value = code,
             onValueChange = { code = it.uppercase().take(14); error = null },
@@ -143,7 +158,7 @@ fun WorkerCodeScreen(onWorkerCode: (String) -> Unit, onBack: () -> Unit) {
                 modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
         }
         Spacer(Modifier.height(20.dp))
-        Button(onClick = { submit(code) }, enabled = code.length >= 10,
+        OutlinedButton(onClick = { submit(code) }, enabled = code.length >= 10,
             modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Continue") }
         Spacer(Modifier.height(8.dp))
         TextButton(onClick = onBack, modifier = Modifier.heightIn(min = MinTouch)) { Text("Back") }

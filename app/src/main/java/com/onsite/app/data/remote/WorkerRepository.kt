@@ -114,6 +114,16 @@ class WorkerRepository(
         return true
     }
 
+    /** Copies the supervisor PIN to the owner (write-only for this phone; see firestore.rules). */
+    suspend fun uploadPin(pin: String) {
+        if (!FirebaseProvider.available) return // debug build without a server
+        val fs = FirebaseProvider.requireDb()
+        val ownerId = prefs.ownerId ?: error("Not linked")
+        val workerId = prefs.workerId ?: error("Not linked")
+        Paths.workerPin(fs, ownerId, workerId)
+            .set(mapOf("pin" to pin, "updatedAt" to System.currentTimeMillis())).await()
+    }
+
     private fun markUnpaired() {
         L.w("Device no longer paired on server")
         prefs.unpairedRemotely = true

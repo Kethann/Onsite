@@ -34,6 +34,8 @@ object Paths {
     fun deviceConfig(db: FirebaseFirestore, ownerId: String) = owner(db, ownerId).collection("meta").document("deviceConfig")
     fun locations(db: FirebaseFirestore, ownerId: String, workerId: String) =
         workers(db, ownerId).document(workerId).collection("locations")
+    fun workerPin(db: FirebaseFirestore, ownerId: String, workerId: String) =
+        owner(db, ownerId).collection("workerPins").document(workerId)
     fun pairingCode(db: FirebaseFirestore, code: String) = db.collection("pairingCodes").document(code)
     fun appConfig(db: FirebaseFirestore) = db.collection("appConfig").document("latest")
 }

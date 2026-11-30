@@ -45,6 +45,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -205,6 +206,29 @@ fun WorkerDetailScreen(vm: OwnerViewModel, workerId: String, onRemoved: () -> Un
             }
         }
         Spacer(Modifier.height(16.dp))
+
+        if (w.deviceUid != null) {
+            var pin by remember(w.id) { mutableStateOf<String?>(null) }
+            var loaded by remember(w.id) { mutableStateOf(false) }
+            var show by remember(w.id) { mutableStateOf(false) }
+            LaunchedEffect(w.id) { pin = vm.loadWorkerPin(w.id); loaded = true }
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Supervisor PIN", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        when {
+                            !loaded -> "Loading…"
+                            pin == null -> "Not set yet. It appears here once the PIN is saved on the worker's phone."
+                            show -> pin!!
+                            else -> "•".repeat(pin!!.length)
+                        },
+                        style = MaterialTheme.typography.headlineSmall, fontFamily = FontFamily.Monospace,
+                    )
+                    if (pin != null) TextButton(onClick = { show = !show }) { Text(if (show) "Hide" else "Show PIN") }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+        }
 
         if (w.pairingCode != null) {
             Card(Modifier.fillMaxWidth()) {
