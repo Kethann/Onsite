@@ -68,10 +68,6 @@ fun AlertPopupSettings(vm: OwnerViewModel) {
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
-            OutlinedButton(onClick = { vm.sendTestAlert() }, modifier = Modifier.fillMaxWidth().heightIn(min = MinTouch)) {
-                Text("Send test alert")
-            }
         }
     }
 }

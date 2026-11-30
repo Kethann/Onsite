@@ -147,27 +147,6 @@ class OwnerViewModel(app: Application) : AndroidViewModel(app) {
         OwnerAlertService.sync(AppGraph.appContext)
     }
 
-    /** Local-only sample alert so the owner can check pop-ups and notification sound. */
-    fun sendTestAlert(delayMs: Long = 0) = viewModelScope.launch {
-        if (delayMs > 0) {
-            _messages.emit("Test alert in ${delayMs / 1000} s — you can leave the app to see the notification.")
-            delay(delayMs)
-        }
-        val w = statuses.value?.firstOrNull { it.worker.deviceUid != null }?.worker
-        val type = AlertType.BEYOND_LAYERS
-        val now = System.currentTimeMillis()
-        repo.raiseOwnerAlert(
-            AlertEventEntity(
-                id = "test-$now", ownerId = w?.ownerId.orEmpty(), workerId = w?.id,
-                workerName = w?.name ?: "Test worker", siteId = w?.siteId,
-                type = type, severity = type.severity,
-                message = "${w?.name ?: "Test worker"}: ${type.label} — test alert, no action needed",
-                createdAt = now, lat = w?.lastLat, lng = w?.lastLng,
-            ),
-            remote = false,
-        )
-    }
-
     /** Ask a worker's phone (null = every paired phone) for a fresh location right now. Silent on the worker's side. */
     fun requestLive(workerId: String?, quiet: Boolean = false) =
         launchAction(if (quiet) null else "Live location requested. It usually arrives within a minute.") { repo.requestLiveLocation(workerId) }
