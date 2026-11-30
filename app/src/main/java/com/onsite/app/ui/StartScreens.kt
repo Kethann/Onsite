@@ -66,8 +66,9 @@ fun RoleChoiceScreen(onOwner: () -> Unit, onWorker: () -> Unit, onDemo: () -> Un
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(Modifier.height(56.dp))
-        Icon(Icons.Filled.LocationOn, null, Modifier.size(64.dp), tint = MaterialTheme.colorScheme.primary)
-        Text("OnSite", style = MaterialTheme.typography.displaySmall)
+        androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(com.onsite.app.R.drawable.ic_logo), "OnSite", Modifier.size(104.dp))
+        Spacer(Modifier.height(12.dp))
+        Text("OnSite", style = MaterialTheme.typography.displaySmall, color = MaterialTheme.colorScheme.primary)
         Text("Site attendance & safety", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(48.dp))
 

@@ -1,0 +1,12 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Deep green field with the three zones: green centre, amber ring, red line -->
+    <path android:fillColor="#0E4F38" android:pathData="M0,0h108v108h-108z" />
+    <path android:strokeColor="#FF6B5E" android:strokeWidth="3.2" android:fillColor="#00000000"
+        android:pathData="M54,54m-34,0a34,34 0,1 1,68 0a34,34 0,1 1,-68 0" />
+    <path android:strokeColor="#FFC247" android:strokeWidth="3.2" android:fillColor="#00000000"
+        android:pathData="M54,54m-26,0a26,26 0,1 1,52 0a26,26 0,1 1,-52 0" />
+    <path android:fillColor="#2FB07A"
+        android:pathData="M54,54m-19,0a19,19 0,1 1,38 0a19,19 0,1 1,-38 0" />
+</vector>
