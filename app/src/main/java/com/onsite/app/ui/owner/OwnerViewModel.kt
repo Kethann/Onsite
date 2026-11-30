@@ -164,6 +164,8 @@ class OwnerViewModel(app: Application) : AndroidViewModel(app) {
     fun requestLive(workerId: String?, quiet: Boolean = false) =
         launchAction(if (quiet) null else "Live location requested. It usually arrives within a minute.") { repo.requestLiveLocation(workerId) }
 
+    fun followLive(workerId: String) = launchAction("Following live for 15 minutes. The phone reports about every 30 seconds.") { repo.followLive(workerId, 15) }
+
     fun markRead(id: String) = launchAction { repo.markAlertRead(id) }
 
     companion object { const val AUTO_REFRESH_MS = 30_000L }

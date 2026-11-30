@@ -173,16 +173,29 @@ fun MapScreen(vm: OwnerViewModel, focusWorkerId: String?) {
                 }
                 val waiting = liveBase?.let { (id, base) -> id == sel.worker.id && sel.worker.lastUpdate == base } == true
                 val got = liveBase?.let { (id, base) -> id == sel.worker.id && sel.worker.lastUpdate != base } == true
-                Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    androidx.compose.material3.OutlinedButton(onClick = {
-                        liveBase = sel.worker.id to sel.worker.lastUpdate
-                        vm.requestLive(sel.worker.id, quiet = true)
-                    }) { Text("Get live location now") }
-                    Spacer(Modifier.width(12.dp))
-                    Text(
-                        when { waiting -> "Asking the phone… usually under a minute"; got -> "Live location received"; else -> "" },
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        androidx.compose.material3.OutlinedButton(
+                            onClick = {
+                                liveBase = sel.worker.id to sel.worker.lastUpdate
+                                vm.requestLive(sel.worker.id, quiet = true)
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("Locate now") }
+                        androidx.compose.material3.Button(
+                            onClick = {
+                                liveBase = sel.worker.id to sel.worker.lastUpdate
+                                vm.followLive(sel.worker.id)
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("Follow live · 15 min") }
+                    }
+                    val hint = when {
+                        waiting -> "Asking the phone… usually under a minute"
+                        got -> "Live location received"
+                        else -> ""
+                    }
+                    if (hint.isNotEmpty()) Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         } else if (pins.isEmpty()) {

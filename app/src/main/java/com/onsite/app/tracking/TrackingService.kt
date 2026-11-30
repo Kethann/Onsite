@@ -154,6 +154,17 @@ class TrackingService : LifecycleService() {
                     return@addSnapshotListener
                 }
                 if (err != null || snap == null) return@addSnapshotListener
+                // "Follow live": the owner asked for a fix about every 30 s for a while (capped at 30 min).
+                val nowMs = System.currentTimeMillis()
+                val until = minOf(snap.getLong("liveUntil") ?: 0L, nowMs + MAX_FOLLOW_MS)
+                if (until != prefs.liveUntil) {
+                    prefs.liveUntil = until
+                    if (until > nowMs) {
+                        loopJob?.cancel()
+                        loopJob = lifecycleScope.launch { loop() }
+                        lifecycleScope.launch { sampleIfDue(force = true) }
+                    }
+                }
                 val at = snap.getLong("locateRequestAt") ?: return@addSnapshotListener
                 if (at <= prefs.lastLocateHandledAt) return@addSnapshotListener
                 prefs.lastLocateHandledAt = at
@@ -178,7 +189,8 @@ class TrackingService : LifecycleService() {
      * so we take a fix about every 30 s (every 2 min if the battery is nearly flat) until they are back inside.
      */
     private fun isLive(): Boolean =
-        prefs.lastLayer >= 4 || (prefs.lastLayer == 0 && prefs.lastZoneStatus == ZoneStatus.OUTSIDE.name)
+        System.currentTimeMillis() < prefs.liveUntil ||
+            prefs.lastLayer >= 4 || (prefs.lastLayer == 0 && prefs.lastZoneStatus == ZoneStatus.OUTSIDE.name)
 
     fun currentIntervalMs(): Long {
         val b = DeviceStatus.battery(this)
@@ -354,6 +366,7 @@ class TrackingService : LifecycleService() {
         const val BATTERY_LOW = 20
         const val BATTERY_CRITICAL = 10
         const val LIVE_INTERVAL_MS = 30_000L
+        const val MAX_FOLLOW_MS = 30 * 60_000L
         const val LIVE_LOW_BATTERY_MS = 2 * 60_000L
         const val LIVE_REQUEST_MAX_AGE_MS = 15 * 60_000L
         private const val DUE_TOLERANCE_MS = 30_000L

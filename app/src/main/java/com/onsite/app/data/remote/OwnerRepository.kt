@@ -157,6 +157,16 @@ class OwnerRepository(
         ids.forEach { Paths.workers(fs, uid).document(it).update("locateRequestAt", now).await() }
     }
 
+    /** Asks the worker's phone to report about every 30 s for [minutes] (it stops by itself afterwards). */
+    suspend fun followLive(workerId: String, minutes: Int = 15) {
+        if (isDemo) return
+        val fs = FirebaseProvider.requireDb()
+        val uid = ownerId ?: return
+        val now = System.currentTimeMillis()
+        Paths.workers(fs, uid).document(workerId)
+            .update(mapOf("liveUntil" to now + minutes * 60_000L, "locateRequestAt" to now)).await()
+    }
+
     private val massMovement = MassMovementDetector()
 
     /** Two or more workers crossing out together is a possible escape: one red alert for the owner. */
