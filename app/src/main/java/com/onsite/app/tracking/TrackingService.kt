@@ -208,6 +208,7 @@ class TrackingService : LifecycleService() {
     private suspend fun sample(now: Long) {
         val battery = DeviceStatus.battery(this)
         checkPermission()
+        checkSettingsDrift()
         checkLocationToggle()
         checkBattery(battery.percent, battery.charging)
         checkConnectivity(now)
@@ -276,6 +277,20 @@ class TrackingService : LifecycleService() {
         if (ok == prefs.lastPermissionOk) return
         prefs.lastPermissionOk = ok
         if (!ok) AlertManager.raise(this, AlertType.PERMISSION_REVOKED, "Location access is no longer 'Allow all the time'")
+    }
+
+    /** Tell the owner when the worker switches off the things that keep tracking and updates working. */
+    private suspend fun checkSettingsDrift() {
+        val updatesOk = com.onsite.app.update.UpdateChecker.canInstall(this)
+        if (updatesOk != prefs.lastUpdatesOk) {
+            prefs.lastUpdatesOk = updatesOk
+            if (!updatesOk) AlertManager.raise(this, AlertType.UPDATES_BLOCKED)
+        }
+        val exempt = DeviceStatus.isIgnoringBatteryOptimizations(this)
+        if (exempt != prefs.lastBatteryExempt) {
+            prefs.lastBatteryExempt = exempt
+            if (!exempt) AlertManager.raise(this, AlertType.BATTERY_RESTRICTED)
+        }
     }
 
     private suspend fun checkLocationToggle() {

@@ -71,6 +71,7 @@ class WorkerViewModel(app: Application) : AndroidViewModel(app) {
     fun completeSetup() {
         val ctx = getApplication<Application>()
         prefs.setupComplete = true
+        viewModelScope.launch { com.onsite.app.tracking.AlertManager.raise(ctx, com.onsite.app.data.local.AlertType.SETUP_DONE) }
         SyncScheduler.schedulePeriodic(ctx)
         TrackingService.start(ctx, TrackingService.ACTION_SAMPLE_NOW)
     }

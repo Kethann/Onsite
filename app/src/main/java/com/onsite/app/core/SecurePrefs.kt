@@ -145,6 +145,14 @@ class SecurePrefs(context: Context) {
         get() = prefs.getBoolean(K_LAST_GPS, true)
         set(v) = prefs.edit { putBoolean(K_LAST_GPS, v) }
 
+    var lastUpdatesOk: Boolean
+        get() = prefs.getBoolean(K_LAST_UPDATES, true)
+        set(v) = prefs.edit { putBoolean(K_LAST_UPDATES, v) }
+
+    var lastBatteryExempt: Boolean
+        get() = prefs.getBoolean(K_LAST_BATT_EXEMPT, true)
+        set(v) = prefs.edit { putBoolean(K_LAST_BATT_EXEMPT, v) }
+
     var lastPermissionOk: Boolean
         get() = prefs.getBoolean(K_LAST_PERM, true)
         set(v) = prefs.edit { putBoolean(K_LAST_PERM, v) }
@@ -255,6 +263,8 @@ class SecurePrefs(context: Context) {
         private const val K_LAST_SYNC = "last_sync_at"
         private const val K_SMS_AT = "sms_at_"
         private const val K_OWNER_NOTIFIED = "owner_notified_at"
+        private const val K_LAST_UPDATES = "last_updates_ok"
+        private const val K_LAST_BATT_EXEMPT = "last_batt_exempt"
         private const val K_DISMISSED_UPDATE = "dismissed_update"
         private const val K_UPDATE_TRY_V = "update_try_version"
         private const val K_UPDATE_TRY_AT = "update_try_at"

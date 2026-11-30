@@ -33,6 +33,10 @@ enum class AlertType(val label: String, val severity: AlertSeverity, val smsElig
     BATTERY_LOW("Battery low", AlertSeverity.WARNING, false),
     BATTERY_CRITICAL("Battery critical", AlertSeverity.CRITICAL, false),
     DEVICE_OFFLINE("Device offline", AlertSeverity.WARNING, false),
+    SETUP_DONE("Phone set up, tracking started", AlertSeverity.INFO, false),
+    APP_UPDATED("App updated", AlertSeverity.INFO, false),
+    UPDATES_BLOCKED("Automatic updates turned off", AlertSeverity.WARNING, false),
+    BATTERY_RESTRICTED("Battery restriction turned on (tracking may stop)", AlertSeverity.WARNING, false),
     ;
 
     companion object {

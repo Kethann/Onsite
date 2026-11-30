@@ -33,7 +33,9 @@ class BootReceiver : BroadcastReceiver() {
         val pending = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
-                if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) {
+                if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+                    AlertManager.raise(context, AlertType.APP_UPDATED, "Now on version ${com.onsite.app.BuildConfig.VERSION_NAME}")
+                } else {
                     val off = prefs.lastShutdownAt
                     val detail = if (off > 0) "Was off since " +
                         SimpleDateFormat("HH:mm, d MMM", Locale.getDefault()).format(Date(off)) else "Unexpected restart"
