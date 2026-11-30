@@ -17,3 +17,6 @@ scripts/node_modules/
 scripts/package-lock.json
 *firebase-adminsdk*.json
 *service-account*.json
+
+# Downloaded release APKs (kept locally, never committed)
+release-apk/
