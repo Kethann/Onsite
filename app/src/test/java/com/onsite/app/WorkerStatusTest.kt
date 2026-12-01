@@ -8,6 +8,8 @@ import com.onsite.app.geo.GeoPoint
 import com.onsite.app.ui.owner.Dot
 import com.onsite.app.ui.owner.WorkerStatusCalculator
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WorkerStatusTest {
@@ -41,5 +43,25 @@ class WorkerStatusTest {
             WorkerStatusCalculator.compute(it, site, now, 30)
         }
         assertEquals(listOf(Dot.RED, Dot.AMBER, Dot.GREEN), WorkerStatusCalculator.sortForAttention(list).map { it.dot })
+    }
+
+    @Test fun switchedOffIsGreyAndNeverOffline() {
+        val s = WorkerStatusCalculator.compute(worker(500.0, ageMin = 300), site, now, 30, switchedOff = true)
+        assertEquals(Dot.GREY, s.dot)
+        assertFalse(s.offline) // no "offline" alert for a phone the owner switched off
+        assertFalse(s.beyondRed)
+    }
+
+    @Test fun offDutyIsGreyAndNeverOffline() {
+        val s = WorkerStatusCalculator.compute(worker(50.0, ageMin = 300), site, now, 30, offDuty = true)
+        assertEquals(Dot.GREY, s.dot)
+        assertFalse(s.offline)
+    }
+
+    @Test fun justSwitchedBackOnIsNotOfflineYet() {
+        val w = worker(50.0, ageMin = 300).copy(trackingChangedAt = now - 2 * 60_000)
+        val s = WorkerStatusCalculator.compute(w, site, now, 30)
+        assertFalse(s.offline)
+        assertTrue(WorkerStatusCalculator.compute(w.copy(trackingChangedAt = now - 60 * 60_000), site, now, 30).offline)
     }
 }

@@ -35,8 +35,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.height
+import androidx.compose.material.icons.filled.Schedule
 import com.onsite.app.data.local.SiteEntity
 import com.onsite.app.data.local.SiteType
+import com.onsite.app.data.local.trackingSetting
+import com.onsite.app.schedule.WorkerTracking
 import com.onsite.app.geo.GeoPoint
 import com.onsite.app.geo.GeofenceMath
 import com.onsite.app.ui.common.StatusDot
@@ -68,6 +72,9 @@ fun siteOverlays(sites: List<SiteEntity>) = sites.flatMapIndexed { i, s ->
 fun MapScreen(vm: OwnerViewModel, focusWorkerId: String?) {
     val statuses by vm.statuses.collectAsState()
     val sites by vm.sites.collectAsState()
+    val schedule by vm.schedule.collectAsState()
+    var trackingList by rememberSaveable { mutableStateOf(false) }
+    if (trackingList) WorkerTrackingDialog(vm, onClose = { trackingList = false })
     var selected by rememberSaveable(focusWorkerId) { mutableStateOf(focusWorkerId) }
     var focusId by rememberSaveable(focusWorkerId) { mutableStateOf(focusWorkerId) }
     var fitAll by remember { mutableIntStateOf(0) }
@@ -146,12 +153,24 @@ fun MapScreen(vm: OwnerViewModel, focusWorkerId: String?) {
                 Modifier.align(Alignment.TopStart).padding(top = 64.dp, start = 12.dp, end = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                // First chip: every worker with their own tracking on/off switch.
+                item {
+                    val offCount = list.count { it.worker.trackingSetting == WorkerTracking.OFF }
+                    androidx.compose.material3.AssistChip(
+                        onClick = { trackingList = true },
+                        label = { Text(if (offCount > 0) "Tracking · $offCount off" else "Tracking on/off") },
+                        leadingIcon = { Icon(Icons.Filled.Schedule, null, Modifier.size(18.dp)) },
+                        colors = androidx.compose.material3.AssistChipDefaults.assistChipColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        ),
+                    )
+                }
                 items(list.size) { i ->
                     val w = list[i]
                     androidx.compose.material3.FilterChip(
                         selected = selected == w.worker.id,
                         onClick = { selected = w.worker.id; focusId = w.worker.id; fitAll = 0 },
-                        label = { Text(w.worker.name) },
+                        label = { Text(if (w.worker.trackingSetting == WorkerTracking.OFF) "${w.worker.name} · off" else w.worker.name) },
                         leadingIcon = { StatusDot(w.dot.color(), w.reason, size = 10) },
                     )
                 }
@@ -170,12 +189,17 @@ fun MapScreen(vm: OwnerViewModel, focusWorkerId: String?) {
                             "LIVE: crossed the red line, updating about every 30 seconds",
                             style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error,
                         )
+                        if (!sel.beyondRed && !sel.offline && sel.layer in 2..3) Text(
+                            "LIVE: in the ${if (sel.layer == 2) "amber" else "red"} zone, updating about every minute",
+                            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error,
+                        )
                         Text("${sel.reason} · ${distanceLabel(sel.signedDistanceM)}", style = MaterialTheme.typography.bodyMedium)
                         Text(
                             listOfNotNull(
                                 sel.site?.name,
                                 sel.worker.lastBattery?.let { "Battery $it%" },
-                                "Updated ${relativeTime(sel.worker.lastUpdate).lowercase()}",
+                                "Updated ${relativeTime(sel.worker.lastUpdate).lowercase()}" +
+                                    if (sel.worker.lastSmsAt != null && sel.worker.lastSmsAt == sel.worker.lastUpdate) " (by SMS: no mobile data)" else "",
                                 sel.worker.lastAccuracyM?.let { "±%.0f m".format(it) },
                             ).joinToString(" · "),
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -186,6 +210,17 @@ fun MapScreen(vm: OwnerViewModel, focusWorkerId: String?) {
                 val waiting = liveBase?.let { (id, base) -> id == sel.worker.id && sel.worker.lastUpdate == base } == true
                 val got = liveBase?.let { (id, base) -> id == sel.worker.id && sel.worker.lastUpdate != base } == true
                 Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
+                    // This worker's own tracking switch.
+                    val setting = sel.worker.trackingSetting
+                    Text("Tracking", style = MaterialTheme.typography.labelLarge)
+                    WorkerTrackingSelector(setting, Modifier.padding(vertical = 4.dp)) { vm.setWorkerTracking(listOf(sel.worker.id), it) }
+                    Text(
+                        trackingNowText(setting, schedule, System.currentTimeMillis()),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (setting == WorkerTracking.OFF) MaterialTheme.colorScheme.error
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(8.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         androidx.compose.material3.OutlinedButton(
                             onClick = {

@@ -110,6 +110,9 @@ object Mappers {
             gpsEnabled = d.getBoolean("gpsEnabled"),
             intervalMin = d.getLong("intervalMin")?.toInt(),
             appVersion = d.getLong("appVersion")?.toInt(),
+            tracking = com.onsite.app.schedule.WorkerTracking.from(d.getString("tracking")).name,
+            trackingChangedAt = d.getLong("trackingChangedAt"),
+            lastSmsAt = d.getLong("lastSmsAt"),
         )
     }
 

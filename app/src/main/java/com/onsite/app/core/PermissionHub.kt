@@ -21,12 +21,13 @@ enum class AppPermission(val title: String, val why: String, val required: Boole
     LOCATION("Location", "Confirms you're at your work site.", true),
     BACKGROUND_LOCATION("Location: all the time", "Keeps tracking working with the phone in your pocket.", true),
     GPS("Location switched on", "The phone's location switch must stay on.", true),
-    NOTIFICATIONS("Notifications", "Shows the small \"OnSite is active\" notice and alerts.", false),
+    NOTIFICATIONS("Notifications", "Shows alerts and reminders when location is switched off.", false),
     BATTERY("Run in background", "Stops the phone from pausing OnSite to save battery.", false),
     UPDATES("Automatic updates", "Lets OnSite update itself quietly.", true),
     ADMIN("Device protection", "Stops OnSite being uninstalled by accident.", true),
     CAMERA("Camera", "Lets you scan the QR code that links this phone.", false),
-    SMS("Emergency text alerts", "Optional. Texts your supervisor if there is no mobile data.", false),
+    SMS("Emergency text alerts", "Optional. Texts your supervisor your location if there is no mobile data.", false),
+    RECEIVE_SMS("Location texts", "Optional. Shows a worker on the map when their phone has no mobile data and texts its location.", false),
 }
 
 object PermissionHub {
@@ -34,6 +35,7 @@ object PermissionHub {
     /** Everything a worker phone needs. */
     val worker: List<AppPermission> = listOf(
         AppPermission.LOCATION, AppPermission.BACKGROUND_LOCATION, AppPermission.GPS,
+        AppPermission.NOTIFICATIONS,
         AppPermission.BATTERY, AppPermission.UPDATES,
         AppPermission.ADMIN, AppPermission.CAMERA, AppPermission.SMS,
     )
@@ -43,13 +45,13 @@ object PermissionHub {
 
     /** The owner phone only needs alerts to arrive and updates to install. */
     val owner: List<AppPermission> = listOf(
-        AppPermission.NOTIFICATIONS, AppPermission.BATTERY, AppPermission.UPDATES,
+        AppPermission.NOTIFICATIONS, AppPermission.RECEIVE_SMS, AppPermission.BATTERY, AppPermission.UPDATES,
     )
 
     /** False when the item makes no sense on this device (e.g. SMS on a Wi-Fi tablet). */
     fun isApplicable(context: Context, p: AppPermission): Boolean = when (p) {
         AppPermission.BACKGROUND_LOCATION -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
-        AppPermission.SMS -> context.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)
+        AppPermission.SMS, AppPermission.RECEIVE_SMS -> context.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)
         AppPermission.CAMERA -> context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
         else -> true
     }
@@ -66,6 +68,7 @@ object PermissionHub {
         AppPermission.UPDATES -> UpdateChecker.canInstall(context)
         AppPermission.ADMIN -> OnSiteDeviceAdminReceiver.isActive(context)
         AppPermission.SMS -> has(context, Manifest.permission.SEND_SMS)
+        AppPermission.RECEIVE_SMS -> has(context, Manifest.permission.RECEIVE_SMS)
         AppPermission.CAMERA -> has(context, Manifest.permission.CAMERA)
     }
 

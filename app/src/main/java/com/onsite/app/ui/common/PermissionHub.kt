@@ -1,8 +1,11 @@
 package com.onsite.app.ui.common
 
 import android.Manifest
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -40,6 +43,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -53,6 +57,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.core.content.ContextCompat
 import com.google.android.gms.common.api.ResolvableApiException
 import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationServices
@@ -100,6 +105,19 @@ fun rememberPermissionState(perms: List<AppPermission>): PermissionState {
     var triedCsv by rememberSaveable { mutableStateOf("") }   // attempted during the current fixAll run
     var running by rememberSaveable { mutableStateOf(false) }
     LifecycleResumeEffect(Unit) { tick++; onPauseOrDispose { } }
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) { tick++ }
+        }
+        ContextCompat.registerReceiver(
+            context, receiver,
+            IntentFilter(LocationManager.PROVIDERS_CHANGED_ACTION).apply {
+                addAction(LocationManager.MODE_CHANGED_ACTION)
+            },
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        onDispose { context.unregisterReceiver(receiver) }
+    }
 
     val batch = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { tick++ }
     val single = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { tick++ }
@@ -144,6 +162,7 @@ fun rememberPermissionState(perms: List<AppPermission>): PermissionState {
                 if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS) else openScreen(notificationSettingsIntent(context))
             }
             if (AppPermission.SMS in fresh) add(Manifest.permission.SEND_SMS)
+            if (AppPermission.RECEIVE_SMS in fresh) add(Manifest.permission.RECEIVE_SMS)
             if (AppPermission.CAMERA in fresh) add(Manifest.permission.CAMERA)
         }
         markAsked(*fresh.toTypedArray())
@@ -152,7 +171,7 @@ fun rememberPermissionState(perms: List<AppPermission>): PermissionState {
 
     fun fix(p: AppPermission) {
         when (p) {
-            AppPermission.LOCATION, AppPermission.NOTIFICATIONS, AppPermission.SMS, AppPermission.CAMERA -> requestBasics(listOf(p))
+            AppPermission.LOCATION, AppPermission.NOTIFICATIONS, AppPermission.SMS, AppPermission.RECEIVE_SMS, AppPermission.CAMERA -> requestBasics(listOf(p))
             AppPermission.BACKGROUND_LOCATION -> when {
                 !granted(AppPermission.LOCATION) -> requestBasics(listOf(AppPermission.LOCATION))
                 asked(p) || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q -> openScreen(appDetailsIntent(context))
@@ -186,7 +205,7 @@ fun rememberPermissionState(perms: List<AppPermission>): PermissionState {
         val tried = triedCsv.split(',')
         val next = items.firstOrNull { !it.granted && it.perm.name !in tried }?.perm
         if (next == null) { running = false; return@LaunchedEffect }
-        val basics = setOf(AppPermission.LOCATION, AppPermission.NOTIFICATIONS, AppPermission.SMS, AppPermission.CAMERA)
+        val basics = setOf(AppPermission.LOCATION, AppPermission.NOTIFICATIONS, AppPermission.SMS, AppPermission.RECEIVE_SMS, AppPermission.CAMERA)
         if (next in basics) {
             // Location + notifications + SMS in one go: the system chains its own pop-ups.
             val group = items.filter { !it.granted && it.perm in basics && it.perm.name !in tried }.map { it.perm }
@@ -207,7 +226,7 @@ fun rememberPermissionState(perms: List<AppPermission>): PermissionState {
         openPage = { p ->
             openScreen(
                 when (p) {
-                    AppPermission.LOCATION, AppPermission.BACKGROUND_LOCATION, AppPermission.SMS, AppPermission.CAMERA -> appDetailsIntent(context)
+                    AppPermission.LOCATION, AppPermission.BACKGROUND_LOCATION, AppPermission.SMS, AppPermission.RECEIVE_SMS, AppPermission.CAMERA -> appDetailsIntent(context)
                     AppPermission.GPS -> Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
                     AppPermission.NOTIFICATIONS -> notificationSettingsIntent(context)
                     AppPermission.BATTERY -> Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
@@ -233,7 +252,7 @@ private fun AppPermission.icon(): ImageVector = when (this) {
     AppPermission.BATTERY -> Icons.Filled.BatteryChargingFull
     AppPermission.UPDATES -> Icons.Filled.SystemUpdate
     AppPermission.ADMIN -> Icons.Filled.AdminPanelSettings
-    AppPermission.SMS -> Icons.Filled.Sms
+    AppPermission.SMS, AppPermission.RECEIVE_SMS -> Icons.Filled.Sms
     AppPermission.CAMERA -> Icons.Filled.CameraAlt
 }
 

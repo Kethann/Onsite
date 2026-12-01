@@ -46,6 +46,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.onsite.app.core.AppGraph
+import com.onsite.app.core.AppPermission
 import com.onsite.app.core.PermissionHub
 import com.onsite.app.ui.common.PermissionChecklist
 import com.onsite.app.ui.common.rememberPermissionState
@@ -100,7 +101,19 @@ fun TrackingStatusScreen(vm: WorkerViewModel, onSupervisorAccess: () -> Unit) {
             return@Column
         }
 
-        Text("Tracking active", style = MaterialTheme.typography.headlineMedium)
+        val locationOff = perms.items.any { it.perm == AppPermission.GPS && !it.granted }
+        Text(
+            if (locationOff) "Location is switched off" else if (perms.requiredMissing) "Tracking needs attention" else "Tracking active",
+            style = MaterialTheme.typography.headlineMedium,
+            textAlign = TextAlign.Center,
+        )
+        if (locationOff) {
+            Spacer(Modifier.height(8.dp))
+            Text("Turn on location to resume check-ins.", textAlign = TextAlign.Center)
+            Button(onClick = { perms.fix(AppPermission.GPS) }, enabled = !perms.running) {
+                Text("Turn on location")
+            }
+        }
         Spacer(Modifier.height(16.dp))
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(20.dp)) {

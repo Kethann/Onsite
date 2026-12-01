@@ -40,6 +40,7 @@ object SmsAlertSender {
         return try {
             smsManager(context).sendTextMessage(number, null, text, null, null)
             prefs.setLastSmsAt(alert.type.name, now)
+            if (alert.lat != null && alert.lng != null) prefs.setLastSmsAt(LOCATION_KEY, now) // it carried a location too
             L.i("SMS alert sent: ${alert.type}")
             true
         } catch (e: Exception) {
@@ -48,12 +49,49 @@ object SmsAlertSender {
         }
     }
 
-    /** Fits in one 160-char GSM SMS. */
-    fun format(alert: AlertEventEntity): String {
-        val time = SimpleDateFormat("HH:mm", Locale.US).format(Date(alert.createdAt))
-        val loc = if (alert.lat != null && alert.lng != null) " %.5f,%.5f".format(Locale.US, alert.lat, alert.lng) else ""
-        return "OnSite ALERT $time: ${alert.workerName ?: "Worker"} - ${alert.type.label}.$loc".take(160)
+    /**
+     * No internet but mobile signal: text the worker's position to the owner, whose OnSite app turns the
+     * coordinates into a pin on the map. At most one text every [LOCATION_GAP_MS] ([LIVE_GAP_MS] while live
+     * tracking), so a long outage doesn't run up the SMS bill. Returns true if a text was handed to the radio.
+     */
+    fun sendLocationIfNoData(
+        context: Context, lat: Double, lng: Double, battery: Int, note: String,
+        live: Boolean, now: Long = System.currentTimeMillis(),
+    ): Boolean {
+        if (DeviceStatus.hasInternet(context)) return false // the normal sync path will deliver it
+        if (!DeviceStatus.hasCellService(context)) return false
+        if (!canSend(context)) return false
+        val prefs = AppGraph.prefs
+        val number = prefs.smsNumber?.takeIf { it.isNotBlank() } ?: return false
+        val workerId = prefs.workerId ?: return false
+        if (now - prefs.lastSmsAt(LOCATION_KEY) < (if (live) LIVE_GAP_MS else LOCATION_GAP_MS)) return false
+        return try {
+            smsManager(context).sendTextMessage(number, null, SmsLocationCodec.encode(workerId, lat, lng, now, battery, note), null, null)
+            prefs.setLastSmsAt(LOCATION_KEY, now)
+            L.i("SMS location sent (no data)")
+            true
+        } catch (e: Exception) {
+            L.w("location SMS failed", e)
+            false
+        }
     }
+
+    /** Fits in one 160-char GSM SMS. With a position it is also machine-readable (see [SmsLocationCodec]). */
+    fun format(alert: AlertEventEntity): String {
+        val workerId = alert.workerId
+        if (alert.lat != null && alert.lng != null && workerId != null) {
+            return SmsLocationCodec.encode(
+                workerId, alert.lat, alert.lng, alert.createdAt, DeviceStatus.battery(AppGraph.appContext).percent,
+                "ALERT ${alert.type.label} - ${alert.workerName ?: "Worker"}",
+            )
+        }
+        val time = SimpleDateFormat("HH:mm", Locale.US).format(Date(alert.createdAt))
+        return "OnSite ALERT $time: ${alert.workerName ?: "Worker"} - ${alert.type.label}.".take(160)
+    }
+
+    private const val LOCATION_KEY = "LOC"
+    const val LOCATION_GAP_MS = 10 * 60_000L
+    const val LIVE_GAP_MS = 50_000L // live (amber/red zone, beyond the line, following): about every minute (a fix can land slightly early)
 
     @Suppress("DEPRECATION")
     private fun smsManager(context: Context): SmsManager =

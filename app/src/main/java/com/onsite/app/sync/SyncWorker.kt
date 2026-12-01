@@ -77,8 +77,9 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         OutboxFlusher.flush()
 
         // 3) Heartbeat even with no new fix (e.g. off shift) so the owner sees the device is alive.
-        // (Skipped outside tracking hours: nothing regular is sent then, to save the free quota.)
-        if (prefs.schedule.isActive(System.currentTimeMillis())) withTimeout(COMMIT_TIMEOUT_MS) {
+        // (Skipped outside tracking hours or while the owner has switched this worker off: nothing regular is
+        // sent then, to save the free quota.)
+        if (prefs.trackingActive(System.currentTimeMillis())) withTimeout(COMMIT_TIMEOUT_MS) {
             Paths.workers(fs, ownerId).document(workerId).update(heartbeat()).await()
         }
 

@@ -21,7 +21,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -40,8 +39,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import com.onsite.app.data.local.trackingSetting
 import com.onsite.app.schedule.TrackingSchedule
 import com.onsite.app.schedule.TrackingSchedule.Mode
+import com.onsite.app.schedule.WorkerTracking
+import com.onsite.app.ui.common.StatusDot
 import com.onsite.app.ui.common.MinTouch
 
 /**
@@ -51,9 +60,13 @@ import com.onsite.app.ui.common.MinTouch
 @Composable
 fun TrackingHoursCard(vm: OwnerViewModel, modifier: Modifier = Modifier) {
     val schedule by vm.schedule.collectAsState()
+    val workers by vm.workers.collectAsState()
     var editing by remember { mutableStateOf(false) }
+    var perWorker by remember { mutableStateOf(false) }
     val now = System.currentTimeMillis()
     val on = schedule.isActive(now)
+
+    if (perWorker) WorkerTrackingDialog(vm, onClose = { perWorker = false })
 
     if (editing) TrackingHoursDialog(
         initial = schedule,
@@ -97,8 +110,127 @@ fun TrackingHoursCard(vm: OwnerViewModel, modifier: Modifier = Modifier) {
             OutlinedButton(onClick = { editing = true }, modifier = Modifier.fillMaxWidth().heightIn(min = MinTouch)) {
                 Text("Change tracking hours")
             }
+            val all = workers.orEmpty()
+            if (all.isNotEmpty()) {
+                val off = all.count { it.trackingSetting == WorkerTracking.OFF }
+                val always = all.count { it.trackingSetting == WorkerTracking.ON }
+                if (off + always > 0) Text(
+                    listOfNotNull(
+                        off.takeIf { it > 0 }?.let { "$it switched off" },
+                        always.takeIf { it > 0 }?.let { "$it always on" },
+                    ).joinToString(" · ") + " (their own setting)",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedButton(onClick = { perWorker = true }, modifier = Modifier.fillMaxWidth().heightIn(min = MinTouch)) {
+                    Text("Turn tracking on/off per worker")
+                }
+            }
         }
     }
+}
+
+/** A tappable checkbox with its label (the whole row is the touch target). */
+@Composable
+private fun CheckRow(label: String, checked: Boolean, modifier: Modifier = Modifier, onToggle: () -> Unit) {
+    Row(
+        modifier.heightIn(min = MinTouch).toggleable(checked, role = Role.Checkbox) { onToggle() },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(checked, onCheckedChange = null)
+        Spacer(Modifier.width(6.dp))
+        Text(label, style = MaterialTheme.typography.bodyLarge)
+    }
+}
+
+/** The owner's three-way switch for one worker: by hours / always / off. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun WorkerTrackingSelector(setting: WorkerTracking, modifier: Modifier = Modifier, onChange: (WorkerTracking) -> Unit) {
+    val options = WorkerTracking.entries
+    SingleChoiceSegmentedButtonRow(modifier.fillMaxWidth()) {
+        options.forEachIndexed { i, o ->
+            SegmentedButton(
+                selected = setting == o,
+                onClick = { if (setting != o) onChange(o) },
+                shape = SegmentedButtonDefaults.itemShape(i, options.size),
+                icon = {},
+            ) { Text(o.label, maxLines = 1) }
+        }
+    }
+}
+
+/** What one worker's tracking is doing right now, in plain words. */
+fun trackingNowText(setting: WorkerTracking, schedule: TrackingSchedule, now: Long): String = when (setting) {
+    WorkerTracking.OFF -> "Off: not tracked, no border alerts"
+    WorkerTracking.ON -> "Always on: tracked all the time"
+    WorkerTracking.AUTO -> if (schedule.isActive(now)) "Tracking now (your tracking hours)"
+                           else "Not tracking now (outside your tracking hours)"
+}
+
+/** Every worker with their own tracking switch, plus "all workers" shortcuts. Opened from Home, Settings and the Map. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun WorkerTrackingDialog(vm: OwnerViewModel, onClose: () -> Unit) {
+    val workers by vm.workers.collectAsState()
+    val statuses by vm.statuses.collectAsState()
+    val schedule by vm.schedule.collectAsState()
+    val now = System.currentTimeMillis()
+    val list = workers.orEmpty()
+    val dots = statuses.orEmpty().associate { it.worker.id to it }
+    var confirmAllOff by remember { mutableStateOf(false) }
+
+    if (confirmAllOff) AlertDialog(
+        onDismissRequest = { confirmAllOff = false },
+        title = { Text("Switch off tracking for everyone?") },
+        text = { Text("No locations and no border alerts for any worker until you switch them back on. \"Locate now\" still works.") },
+        confirmButton = {
+            Button(onClick = { vm.setWorkerTracking(list.map { it.id }, WorkerTracking.OFF); confirmAllOff = false }) { Text("Switch all off") }
+        },
+        dismissButton = { TextButton(onClick = { confirmAllOff = false }) { Text("Cancel") } },
+    )
+
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Tracking per worker") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    "Your tracking hours: ${schedule.summary(now)}",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (list.isEmpty()) Text("No workers yet. Add them in the Workers tab.")
+                list.forEach { w ->
+                    val setting = w.trackingSetting
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            dots[w.id]?.let { StatusDot(it.dot.color(), it.reason, size = 10); Spacer(Modifier.width(8.dp)) }
+                            Text(w.name, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                            if (w.deviceUid == null) Text(
+                                "not paired", style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        WorkerTrackingSelector(setting) { vm.setWorkerTracking(listOf(w.id), it) }
+                        Text(
+                            trackingNowText(setting, schedule, now), style = MaterialTheme.typography.bodySmall,
+                            color = if (setting == WorkerTracking.OFF) MaterialTheme.colorScheme.error
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (list.size > 1) {
+                    HorizontalDivider()
+                    Text("All workers", style = MaterialTheme.typography.labelLarge)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { vm.setWorkerTracking(list.map { it.id }, WorkerTracking.AUTO) }) { Text("All by hours") }
+                        OutlinedButton(onClick = { vm.setWorkerTracking(list.map { it.id }, WorkerTracking.ON) }) { Text("All always") }
+                        OutlinedButton(onClick = { confirmAllOff = true }) { Text("All off") }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("Done") } },
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -146,19 +278,21 @@ private fun TrackingHoursDialog(
                         OutlinedButton(onClick = { pick(draft.endMin) { draft = draft.copy(endMin = it) } },
                             modifier = Modifier.weight(1f).heightIn(min = MinTouch)) { Text("To ${TrackingSchedule.fmt(draft.endMin)}") }
                     }
-                    FlowRow(Modifier.padding(start = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    // "Every day" ticks all seven; or tick particular days.
+                    val everyDay = draft.days == TrackingSchedule.ALL_DAYS
+                    CheckRow("Every day", everyDay, Modifier.padding(start = 8.dp)) {
+                        draft = draft.copy(days = if (everyDay) 0 else TrackingSchedule.ALL_DAYS); error = null
+                    }
+                    FlowRow(Modifier.padding(start = 8.dp)) {
                         TrackingSchedule.DAY_NAMES.forEachIndexed { i, d ->
-                            FilterChip(
-                                selected = draft.days and (1 shl i) != 0,
-                                onClick = { draft = draft.copy(days = draft.days xor (1 shl i)); error = null },
-                                label = { Text(d) }, modifier = Modifier.heightIn(min = 48.dp),
-                            )
+                            CheckRow(d, draft.days and (1 shl i) != 0, Modifier.width(88.dp)) {
+                                draft = draft.copy(days = draft.days xor (1 shl i)); error = null
+                            }
                         }
                     }
                     Row(Modifier.padding(start = 8.dp)) {
-                        TextButton(onClick = { draft = draft.copy(days = TrackingSchedule.ALL_DAYS) }) { Text("All days") }
-                        TextButton(onClick = { draft = draft.copy(days = TrackingSchedule.WEEKDAYS) }) { Text("Mon–Fri") }
-                        TextButton(onClick = { draft = draft.copy(days = TrackingSchedule.WEEKDAYS or 32) }) { Text("Mon–Sat") }
+                        TextButton(onClick = { draft = draft.copy(days = TrackingSchedule.WEEKDAYS); error = null }) { Text("Mon–Fri") }
+                        TextButton(onClick = { draft = draft.copy(days = TrackingSchedule.WEEKDAYS or 32); error = null }) { Text("Mon–Sat") }
                     }
                     if (draft.endMin < draft.startMin) Text(
                         "This shift runs past midnight.", style = MaterialTheme.typography.bodySmall,

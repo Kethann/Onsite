@@ -65,16 +65,38 @@ fun OwnerHome(openAlerts: Int, onSignedOut: () -> Unit, vm: OwnerViewModel = vie
     // First page for an owner: check everything and allow it in one go; skipped when everything is already allowed.
     val gatePerms = com.onsite.app.ui.common.rememberPermissionState(com.onsite.app.core.PermissionHub.owner)
     var gateSeen by remember { mutableStateOf(com.onsite.app.core.AppGraph.prefs.ownerPermissionsSeen) }
-    if (!gatePerms.allGranted && !gateSeen) {
+    // The owner's own mobile number: workers with no mobile data text their location to it, so it is asked here.
+    val smsNumber by vm.smsNumber.collectAsState()
+    val smsMissing = !vm.isDemo && smsNumber?.isBlank() == true
+    if ((!gatePerms.allGranted || smsMissing) && !gateSeen) {
+        val allowed = gatePerms.allGranted
         com.onsite.app.ui.common.StepScreen(
             icon = Icons.Filled.Notifications,
-            title = "Allow what OnSite needs",
-            body = "Tap \"Allow everything\" and follow the pop-ups, so alerts reach you even when the app is closed.",
-            primaryLabel = if (gatePerms.running) "Working… follow the pop-ups" else "Allow everything",
-            onPrimary = { if (!gatePerms.running) gatePerms.fixAll() },
+            title = "Set up OnSite",
+            body = "Alerts reach you even when the app is closed, and a worker whose phone has no mobile data can still " +
+                "text their location to you, so the Map keeps showing them. Do the two steps below.",
+            primaryLabel = when {
+                allowed -> "Continue"
+                gatePerms.running -> "Working… follow the pop-ups"
+                else -> "Allow everything"
+            },
+            onPrimary = {
+                if (allowed) { com.onsite.app.core.AppGraph.prefs.ownerPermissionsSeen = true; gateSeen = true }
+                else if (!gatePerms.running) gatePerms.fixAll()
+            },
             secondaryLabel = "Skip for now",
             onSecondary = { com.onsite.app.core.AppGraph.prefs.ownerPermissionsSeen = true; gateSeen = true },
-            extra = { com.onsite.app.ui.common.PermissionChecklist(gatePerms) },
+            extra = {
+                Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
+                    if (!vm.isDemo) SmsNumberSetup(vm, smsNumber.orEmpty())
+                    com.onsite.app.ui.common.PermissionChecklist(gatePerms)
+                    if (com.onsite.app.core.AppPermission.RECEIVE_SMS in gatePerms.missing) Text(
+                        "If your phone won't allow \"Location texts\": open Settings, then Apps, then OnSite, tap the three dots " +
+                            "at the top right and choose \"Allow restricted settings\". Then come back and tap Allow everything.",
+                        style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                    )
+                }
+            },
         )
         return
     }
@@ -159,6 +181,7 @@ fun OwnerHome(openAlerts: Int, onSignedOut: () -> Unit, vm: OwnerViewModel = vie
         )
         Column(Modifier.padding(pad)) {
         if (topLevel) AlertsBlockedBanner()
+        if (topLevel && smsMissing) SmsNumberBanner { nav.navigate("settings") }
         NavHost(nav, startDestination = "overview", modifier = Modifier.weight(1f)) {
             composable("overview") {
                 OverviewScreen(vm,
@@ -182,6 +205,52 @@ fun OwnerHome(openAlerts: Int, onSignedOut: () -> Unit, vm: OwnerViewModel = vie
             composable("worker/{id}") { e -> WorkerDetailScreen(vm, workerId = e.arguments?.getString("id")!!, onRemoved = { nav.popBackStack() }) }
             composable("settings") { SettingsScreen(vm, onSignedOut = onSignedOut) }
         }
+        }
+    }
+}
+
+/** The owner's mobile number, typed once: shows what it is for and saves with one tap. */
+@Composable
+private fun SmsNumberSetup(vm: OwnerViewModel, saved: String) {
+    var text by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+        androidx.compose.material3.OutlinedTextField(
+            text, { text = it.take(20); error = null },
+            label = { Text("Your mobile number") },
+            supportingText = { Text(error ?: if (saved.isNotBlank()) "Saved: $saved" else "The number of this phone, so workers can text you.") },
+            isError = error != null, singleLine = true,
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Phone),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        androidx.compose.material3.OutlinedButton(
+            onClick = { busy = true; vm.saveSmsNumber(text) { err -> busy = false; error = err; if (err == null) text = "" } },
+            enabled = !busy && text.isNotBlank(),
+            modifier = Modifier.fillMaxWidth().padding(vertical = 0.dp),
+        ) { Text(if (busy) "Saving…" else "Save number") }
+    }
+}
+
+/** Reminder on the main screens until the owner's mobile number is set (workers can't text a location without it). */
+@Composable
+private fun SmsNumberBanner(onOpenSettings: () -> Unit) {
+    androidx.compose.material3.Card(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = androidx.compose.material3.MaterialTheme.colorScheme.tertiaryContainer),
+    ) {
+        androidx.compose.foundation.layout.Row(
+            Modifier.padding(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Add your mobile number", style = androidx.compose.material3.MaterialTheme.typography.labelLarge)
+                Text(
+                    "Without it, a worker with no mobile data can't text you their location.",
+                    style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                )
+            }
+            androidx.compose.material3.TextButton(onClick = onOpenSettings) { Text("Add") }
         }
     }
 }

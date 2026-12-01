@@ -101,6 +101,7 @@ class WorkerRepository(
         prefs.workerName = worker.name
         prefs.siteId = worker.siteId
         prefs.updatePushAt = workerDoc.getLong("updatePushAt") ?: 0L
+        prefs.workerTracking = com.onsite.app.schedule.WorkerTracking.from(worker.tracking)
         db.workerDao().upsert(worker)
 
         worker.siteId?.let { sid ->

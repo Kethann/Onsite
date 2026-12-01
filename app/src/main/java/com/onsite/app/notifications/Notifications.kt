@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -32,6 +33,8 @@ object Notifications {
     const val OWNER_WATCH_ID = 1002
     const val CH_UPDATES = "updates"
     const val TRACKING_ID = 1001
+    const val CH_LOCATION_REMINDER = "location_reminder"
+    private const val LOCATION_REMINDER_ID = 1003
     const val EXTRA_OPEN_ALERTS = "open_alerts"
     const val EXTRA_ALERT_ID = "alert_id"
 
@@ -68,9 +71,13 @@ object Notifications {
             setShowBadge(false)
         }
         val updates = NotificationChannel(CH_UPDATES, "App updates", NotificationManager.IMPORTANCE_DEFAULT)
+        val locationReminder = NotificationChannel(CH_LOCATION_REMINDER, "Location reminders", NotificationManager.IMPORTANCE_DEFAULT).apply {
+            description = "Reminds you to turn location back on so OnSite can check you in"
+        }
         nm.deleteNotificationChannel(CH_OWNER_ALERTS_OLD)
         nm.deleteNotificationChannel(CH_TRACKING_OLD)
         nm.createNotificationChannels(listOf(tracking, updates))
+        if (AppGraph.prefs.role == Role.WORKER) nm.createNotificationChannel(locationReminder)
         // Supervisor alert channels only exist on the owner's phone.
         val ownerChannels = listOf(critical, warning, info, watch)
         if (AppGraph.prefs.role == Role.OWNER) nm.createNotificationChannels(ownerChannels)
@@ -95,6 +102,32 @@ object Notifications {
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .build()
+    }
+
+    fun showLocationReminder(context: Context) {
+        if (!canPost(context)) return
+        createChannels(context)
+        val enable = PendingIntent.getActivity(
+            context, LOCATION_REMINDER_ID, Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val notification = NotificationCompat.Builder(context, CH_LOCATION_REMINDER)
+            .setSmallIcon(R.drawable.ic_stat_onsite)
+            .setContentTitle("Location is switched off")
+            .setContentText("Tap to turn on location and resume OnSite check-ins.")
+            .setContentIntent(enable)
+            .addAction(R.drawable.ic_stat_onsite, "Turn on location", enable)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .build()
+        try {
+            NotificationManagerCompat.from(context).notify(LOCATION_REMINDER_ID, notification)
+        } catch (_: SecurityException) { }
+    }
+
+    fun cancelLocationReminder(context: Context) {
+        NotificationManagerCompat.from(context).cancel(LOCATION_REMINDER_ID)
     }
 
     fun ownerWatchNotification(context: Context): Notification {

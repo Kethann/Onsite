@@ -62,4 +62,38 @@ class TrackingScheduleTest {
         assertEquals(null, TrackingSchedule(TrackingSchedule.Mode.ALWAYS, days = 0).validationError())
         assertEquals(null, TrackingSchedule.fromMap(TrackingSchedule(TrackingSchedule.Mode.HOURS).toMap()).validationError())
     }
+
+    private val hours = TrackingSchedule(TrackingSchedule.Mode.HOURS, days = TrackingSchedule.WEEKDAYS, startMin = 8 * 60, endMin = 18 * 60)
+
+    @Test fun workerFollowingHours() {
+        assertTrue(hours.isActiveFor(WorkerTracking.AUTO, at(0, 9), utc))
+        assertFalse(hours.isActiveFor(WorkerTracking.AUTO, at(0, 20), utc))
+        assertEquals(2 * 3_600_000L, hours.msUntilActiveFor(WorkerTracking.AUTO, at(0, 6), utc))
+    }
+
+    @Test fun workerAlwaysOnIgnoresHours() {
+        assertTrue(hours.isActiveFor(WorkerTracking.ON, at(0, 20), utc))
+        assertTrue(hours.isActiveFor(WorkerTracking.ON, at(5, 3), utc)) // Saturday night
+        assertEquals(0L, hours.msUntilActiveFor(WorkerTracking.ON, at(0, 20), utc))
+    }
+
+    @Test fun workerSwitchedOffBeatsHoursAndTimer() {
+        val withTimer = hours.copy(timerUntil = at(0, 12))
+        assertFalse(withTimer.isActiveFor(WorkerTracking.OFF, at(0, 9), utc))
+        assertFalse(TrackingSchedule().isActiveFor(WorkerTracking.OFF, at(0, 9), utc))
+        assertEquals(Long.MAX_VALUE, hours.msUntilActiveFor(WorkerTracking.OFF, at(0, 6), utc))
+    }
+
+    @Test fun borderAlertsStopWhenSwitchedOff() {
+        assertTrue(hours.borderAlertsFor(WorkerTracking.AUTO))
+        assertFalse(hours.borderAlertsFor(WorkerTracking.OFF))
+        assertFalse(hours.copy(borderAlerts = false).borderAlertsFor(WorkerTracking.AUTO))
+    }
+
+    @Test fun workerSettingParsing() {
+        assertEquals(WorkerTracking.AUTO, WorkerTracking.from(null))
+        assertEquals(WorkerTracking.AUTO, WorkerTracking.from("nonsense"))
+        assertEquals(WorkerTracking.OFF, WorkerTracking.from("OFF"))
+        assertEquals(WorkerTracking.ON, WorkerTracking.from("ON"))
+    }
 }

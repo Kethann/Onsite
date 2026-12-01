@@ -58,6 +58,25 @@ data class TrackingSchedule(
         return Long.MAX_VALUE
     }
 
+    /** Is tracking on at [now] for one worker, given the owner's per-worker [setting]? */
+    fun isActiveFor(setting: WorkerTracking, now: Long, zone: java.util.TimeZone = java.util.TimeZone.getDefault()): Boolean =
+        when (setting) {
+            WorkerTracking.ON -> true
+            WorkerTracking.OFF -> false
+            WorkerTracking.AUTO -> isActive(now, zone)
+        }
+
+    /** [msUntilActive] for one worker: never on its own while switched off, always now while switched on. */
+    fun msUntilActiveFor(setting: WorkerTracking, now: Long, zone: java.util.TimeZone = java.util.TimeZone.getDefault()): Long =
+        when (setting) {
+            WorkerTracking.ON -> 0L
+            WorkerTracking.OFF -> Long.MAX_VALUE
+            WorkerTracking.AUTO -> msUntilActive(now, zone)
+        }
+
+    /** Does a border crossing still send an alert while this worker isn't tracked? Never when switched off. */
+    fun borderAlertsFor(setting: WorkerTracking): Boolean = setting != WorkerTracking.OFF && borderAlerts
+
     fun validationError(): String? = when {
         mode != Mode.HOURS -> null
         days == 0 -> "Pick at least one day."
@@ -110,5 +129,23 @@ data class TrackingSchedule(
                 borderAlerts = m["borderAlerts"] as? Boolean ?: true,
             )
         }
+    }
+}
+
+/**
+ * The owner's switch for ONE worker, on top of the team's tracking hours:
+ *  - [AUTO] follow the team's tracking hours (the default)
+ *  - [ON]   track all the time, whatever the hours say
+ *  - [OFF]  no tracking and no border alerts until switched back ("Locate now" and "Follow live" still work,
+ *           because the owner asks for those on purpose)
+ * Stored as the "tracking" field of the worker's Firestore document.
+ */
+enum class WorkerTracking(val label: String, val hint: String) {
+    AUTO("By hours", "Tracked during your tracking hours"),
+    ON("Always", "Tracked all day, every day"),
+    OFF("Off", "Not tracked, no border alerts");
+
+    companion object {
+        fun from(raw: String?): WorkerTracking = entries.firstOrNull { it.name == raw } ?: AUTO
     }
 }

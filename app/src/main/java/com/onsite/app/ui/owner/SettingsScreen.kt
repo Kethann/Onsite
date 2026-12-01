@@ -81,8 +81,8 @@ fun SettingsScreen(vm: OwnerViewModel, onSignedOut: () -> Unit) {
                 Text("SMS & offline", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
-                    sms, { sms = it.take(20) }, label = { Text("SMS fallback number") },
-                    supportingText = { Text("Texted here when a worker has signal but no data.") },
+                    sms, { sms = it.take(20) }, label = { Text("Your mobile number (for SMS)") },
+                    supportingText = { Text("This phone's own number. A worker with signal but no data texts alerts and their location here, and the Map shows it.") },
                     singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                     modifier = Modifier.fillMaxWidth(),
                 )

@@ -27,27 +27,40 @@ object WorkerStatusCalculator {
 
     const val LOW_BATTERY = 15
 
-    fun compute(worker: WorkerEntity, site: SiteEntity?, now: Long, offlineThresholdMin: Int, offDuty: Boolean = false): WorkerStatus {
+    /**
+     * [offDuty]: outside the tracking hours for this worker (phones are quiet on purpose).
+     * [switchedOff]: the owner switched this worker's tracking off.
+     * In both cases a quiet phone is not "offline", so [WorkerStatus.offline] stays false and no alert is raised.
+     */
+    fun compute(
+        worker: WorkerEntity, site: SiteEntity?, now: Long, offlineThresholdMin: Int,
+        offDuty: Boolean = false, switchedOff: Boolean = false,
+    ): WorkerStatus {
         val eval = if (site != null && worker.lastLat != null && worker.lastLng != null)
             runCatching { site.evaluate(worker.lastLat, worker.lastLng) }.getOrNull() else null
         val signed = eval?.signedDistanceM
         val ageMin = worker.lastUpdate?.let { (now - it) / 60_000 }
+        // Silence counts from the last report, or from when the owner last switched tracking (a phone just
+        // switched back on gets the normal time to report).
+        val silentMin = worker.lastUpdate?.let { (now - maxOf(it, worker.trackingChangedAt ?: 0L)) / 60_000 }
         // Offline threshold scales with the device's own reporting interval (low battery = slower).
         val threshold = maxOf(offlineThresholdMin, (worker.intervalMin ?: 10) * 3)
-        val offline = ageMin != null && ageMin > threshold
+        val silent = silentMin != null && silentMin > threshold
+        val offline = silent && !offDuty && !switchedOff
 
         val layer = if (site != null && worker.lastLat != null && worker.lastLng != null)
             site.layerOf(worker.lastLat, worker.lastLng) else null
 
-        val beyondRed = !offline && worker.gpsEnabled != false && eval?.status == GeofenceMath.Status.OUTSIDE &&
-            (layer == null || layer >= 4)
+        val beyondRed = !silent && !switchedOff && worker.gpsEnabled != false &&
+            eval?.status == GeofenceMath.Status.OUTSIDE && (layer == null || layer >= 4)
         fun s(dot: Dot, reason: String) = WorkerStatus(worker, site, dot, reason, signed, offline, layer, beyondRed)
 
         return when {
             worker.deviceUid == null -> s(Dot.GREY, "Not paired yet")
+            switchedOff -> s(Dot.GREY, "Tracking off (switched off by you)")
             site == null -> s(Dot.GREY, "No site assigned")
             worker.lastUpdate == null -> s(Dot.GREY, "Waiting for first update")
-            offline && offDuty -> s(Dot.GREY, "Off duty (outside tracking hours)")
+            silent && offDuty -> s(Dot.GREY, "Off duty (outside tracking hours)")
             offline -> s(Dot.RED, "Offline for ${formatAge(ageMin!!)}")
             worker.gpsEnabled == false -> s(Dot.RED, "Location turned off")
             eval?.status == GeofenceMath.Status.OUTSIDE && layer == 2 -> s(Dot.AMBER, "Amber zone (L2)")

@@ -8,7 +8,10 @@ import com.onsite.app.data.local.AlertEventEntity
 import com.onsite.app.data.local.AlertType
 import com.onsite.app.data.local.SiteEntity
 import com.onsite.app.data.local.WorkerEntity
+import com.onsite.app.data.local.trackingSetting
 import com.onsite.app.data.remote.OwnerRepository
+import com.onsite.app.schedule.WorkerTracking
+import com.onsite.app.sms.PhoneNumbers
 import com.onsite.app.notifications.OwnerAlertService
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -44,8 +47,16 @@ class OwnerViewModel(app: Application) : AndroidViewModel(app) {
         combine(workers, sites, ticker, offlineThreshold) { ws, ss, now, off ->
             ws?.let { list ->
                 val byId = ss.associateBy { it.id }
+                val schedule = prefs.schedule
                 WorkerStatusCalculator.sortForAttention(
-                    list.map { WorkerStatusCalculator.compute(it, it.siteId?.let(byId::get), now, off, offDuty = !prefs.schedule.isActive(now)) }
+                    list.map {
+                        val setting = it.trackingSetting
+                        WorkerStatusCalculator.compute(
+                            it, it.siteId?.let(byId::get), now, off,
+                            offDuty = setting == WorkerTracking.AUTO && !schedule.isActive(now),
+                            switchedOff = setting == WorkerTracking.OFF,
+                        )
+                    }
                 )
             }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
@@ -127,8 +138,34 @@ class OwnerViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun loadConfig() = repo.loadDeviceConfig()
     suspend fun loadWorkerPin(workerId: String): String? = runCatching { repo.workerPin(workerId) }.getOrNull()
     fun saveConfig(sms: String, offlineMin: Int) = launchAction("Settings saved") {
-        repo.saveDeviceConfig(OwnerRepository.DeviceConfig(sms.trim(), offlineMin))
+        val number = if (sms.isBlank()) "" else PhoneNumbers.normalize(sms) ?: error(BAD_NUMBER)
+        repo.saveDeviceConfig(OwnerRepository.DeviceConfig(number, offlineMin))
         offlineThreshold.value = offlineMin
+        _smsNumber.value = number
+    }
+
+    // Declared together with its init: init blocks run top to bottom.
+    private val _smsNumber = MutableStateFlow<String?>(null)
+    /** The owner's own mobile number that workers text to (null = still loading, "" = not set yet). */
+    val smsNumber: StateFlow<String?> = _smsNumber
+    init {
+        viewModelScope.launch { _smsNumber.value = runCatching { repo.loadDeviceConfig().smsNumber }.getOrNull() ?: prefs.smsNumber.orEmpty() }
+    }
+
+    /** Saves just the owner's mobile number (start page); [done] gets null on success or a plain-language problem. */
+    fun saveSmsNumber(raw: String, done: (String?) -> Unit) {
+        val number = PhoneNumbers.normalize(raw)
+        if (number == null) { done(BAD_NUMBER); return }
+        viewModelScope.launch {
+            try {
+                val cfg = repo.loadDeviceConfig()
+                kotlinx.coroutines.withTimeout(15_000L) { repo.saveDeviceConfig(cfg.copy(smsNumber = number)) }
+                _smsNumber.value = number
+                done(null)
+            } catch (e: Exception) {
+                done("Couldn't reach the server. Check the internet and try again.")
+            }
+        }
     }
 
     fun signOut(onDone: () -> Unit) = launchAction {
@@ -176,9 +213,26 @@ class OwnerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** The owner's per-worker tracking switch for one or more workers (applies on their phones within seconds). */
+    fun setWorkerTracking(workerIds: List<String>, setting: WorkerTracking) {
+        if (workerIds.isEmpty()) return
+        val who = if (workerIds.size == 1) workers.value?.firstOrNull { it.id == workerIds[0] }?.name ?: "Worker"
+                  else "${workerIds.size} workers"
+        launchAction(
+            when (setting) {
+                WorkerTracking.OFF -> "$who: tracking off. No location or border alerts until you switch it back on."
+                WorkerTracking.ON -> "$who: tracking all the time."
+                WorkerTracking.AUTO -> "$who: tracking during your tracking hours."
+            }
+        ) { repo.setWorkerTracking(workerIds, setting) }
+    }
+
     fun deleteAlert(id: String) = launchAction { repo.deleteAlerts(listOf(id)) }
     fun clearAlerts() = launchAction("All alerts removed") { repo.clearAlerts() }
     fun markRead(id: String) = launchAction { repo.markAlertRead(id) }
 
-    companion object { const val AUTO_REFRESH_MS = 30_000L }
+    companion object {
+        const val AUTO_REFRESH_MS = 30_000L
+        const val BAD_NUMBER = "Enter a valid mobile number, for example +91 90000 00000."
+    }
 }

@@ -83,3 +83,19 @@ The first screen asks for one code, which decides what the phone becomes (rememb
 - `EMP101-7KQ2MX` → worker phone; the code is carried into the pairing step after the consent screen.
 
 Supervisor access on a worker phone: **long-press the round logo** on the "Tracking active" screen, then enter the PIN.
+
+## Location switched off
+
+On ordinary Android installations, OnSite cannot silently enable the system location switch, even with
+Device Admin or "Allow all the time" location access. A paired worker phone shows a notification after
+location has been off for about one minute while the tracking service is running. Android sleep/battery
+restrictions can delay it. Notifications must be allowed; worker setup now offers this optional permission.
+The reminder opens Android's location settings. The worker screen also updates immediately and offers
+**Turn on location**, using the existing Android approval dialog (or Settings when unavailable).
+Re-enabling location clears the reminder, re-registers geofences, and requests a fresh check-in within
+the configured tracking hours. Existing supervisor GPS-off/on alerts remain in place.
+
+Device checks: turn location off with the worker screen open and with the app in the background; verify
+the status/button and delayed reminder. Restore it before one minute to check cancellation; restore it
+after the reminder to check dismissal and a fresh check-in. Also check notifications denied, no Google
+Play services, a restart while location is off, off-hours, and unlinking before the reminder is due.

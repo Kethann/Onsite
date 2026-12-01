@@ -51,6 +51,7 @@ class TrackingService : LifecycleService() {
     private val prefs get() = AppGraph.prefs
     private val outbox get() = AppGraph.db.outboxDao()
     private lateinit var locations: LocationProvider
+    private lateinit var locationReminder: LocationReminder
     private val sampleLock = Mutex()
     private var loopJob: Job? = null
     private var locateListener: com.google.firebase.firestore.ListenerRegistration? = null
@@ -66,9 +67,20 @@ class TrackingService : LifecycleService() {
     override fun onCreate() {
         super.onCreate()
         locations = LocationProvider(this)
+        locationReminder = LocationReminder(
+            scope = lifecycleScope,
+            stillNeeded = {
+                prefs.role == Role.WORKER && prefs.isPaired && !prefs.unpairedRemotely &&
+                    !locations.isLocationEnabled()
+            },
+            show = { Notifications.showLocationReminder(this) },
+            clear = { Notifications.cancelLocationReminder(this) },
+        )
         startInForeground()
         ContextCompat.registerReceiver(
-            this, providerReceiver, IntentFilter(LocationManager.PROVIDERS_CHANGED_ACTION),
+            this, providerReceiver, IntentFilter(LocationManager.PROVIDERS_CHANGED_ACTION).apply {
+                addAction(LocationManager.MODE_CHANGED_ACTION)
+            },
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
         _running.value = true
@@ -84,6 +96,7 @@ class TrackingService : LifecycleService() {
             stopSelf()
             return START_NOT_STICKY
         }
+        lifecycleScope.launch { checkLocationToggle() }
         when (intent?.action) {
             ACTION_TICK -> lifecycleScope.launch { sampleIfDue(force = false) }
             ACTION_SAMPLE_NOW -> lifecycleScope.launch { sampleIfDue(force = true) }
@@ -107,6 +120,7 @@ class TrackingService : LifecycleService() {
     }
 
     override fun onDestroy() {
+        locationReminder.stop()
         runCatching { unregisterReceiver(providerReceiver) }
         locateListener?.remove(); locateListener = null
         scheduleListener?.remove(); scheduleListener = null
@@ -175,6 +189,15 @@ class TrackingService : LifecycleService() {
                     kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
                         runCatching { com.onsite.app.ui.UpdateController.autoUpdate(applicationContext, force = true) }
                     }
+                }
+                // The owner's per-worker switch (follow hours / always on / off): applied at once.
+                val setting = com.onsite.app.schedule.WorkerTracking.from(snap.getString("tracking"))
+                if (setting != prefs.workerTracking) {
+                    prefs.workerTracking = setting
+                    L.i("Owner set this worker's tracking to ${setting.name}")
+                    loopJob?.cancel()
+                    loopJob = lifecycleScope.launch { loop() }
+                    HeartbeatScheduler.schedule(this, currentIntervalMs())
                 }
                 // "Follow live": the owner asked for a fix about every 30 s for a while (capped at 30 min).
                 val nowMs = System.currentTimeMillis()
@@ -273,23 +296,39 @@ class TrackingService : LifecycleService() {
     }
 
     /**
-     * Live mode: once the worker is beyond the outermost (red) line, the owner needs to see where they are,
-     * so we take a fix about every 30 s (every 2 min if the battery is nearly flat) until they are back inside.
+     * Live mode: once the worker leaves the green zone the owner needs to see where they are. In the amber (L2) or
+     * red (L3) zone we take a fix about every minute; beyond the outermost (red) line, at the border or while the owner
+     * follows live, about every 30 s (every 2 min if the battery is nearly flat) until they are back inside.
      */
-    /** True during the owner's tracking hours, a "Track now" timer, or while the owner follows live. */
+    /**
+     * True during the owner's tracking hours or a "Track now" timer (unless the owner switched this worker off),
+     * while the owner switched this worker to "Always on", or while the owner follows live.
+     */
     private fun trackingOn(now: Long = System.currentTimeMillis()): Boolean =
-        prefs.schedule.isActive(now) || now < prefs.liveUntil
+        prefs.trackingActive(now) || now < prefs.liveUntil
+
+    /** Past the outermost line, or outside a site that has no layers: the fastest live rate. */
+    private fun isBeyond(): Boolean =
+        prefs.lastLayer >= 4 || (prefs.lastLayer == 0 && prefs.lastZoneStatus == ZoneStatus.OUTSIDE.name)
+
+    /** Out of the green zone but not yet past the red line (amber zone L2 or red zone L3): a fix every minute. */
+    private fun isInOuterZones(): Boolean = prefs.lastLayer in 2..3
 
     private fun isLive(): Boolean = trackingOn() && (
-        System.currentTimeMillis() < maxOf(prefs.liveUntil, prefs.borderLiveUntil) ||
-            prefs.lastLayer >= 4 || (prefs.lastLayer == 0 && prefs.lastZoneStatus == ZoneStatus.OUTSIDE.name))
+        System.currentTimeMillis() < maxOf(prefs.liveUntil, prefs.borderLiveUntil) || isBeyond() || isInOuterZones())
 
     fun currentIntervalMs(): Long {
         val nowMs = System.currentTimeMillis()
         // Outside tracking hours: sleep until they start (checked at least every 30 min, never faster than 1 min).
-        if (!trackingOn(nowMs)) return prefs.schedule.msUntilActive(nowMs).coerceIn(60_000L, OFF_HOURS_CHECK_MS)
+        if (!trackingOn(nowMs)) return prefs.schedule.msUntilActiveFor(prefs.workerTracking, nowMs)
+            .coerceIn(60_000L, OFF_HOURS_CHECK_MS)
         val b = DeviceStatus.battery(this)
-        if (isLive()) return if (!b.charging && b.percent <= BATTERY_LOW) LIVE_LOW_BATTERY_MS else LIVE_INTERVAL_MS
+        if (isLive()) {
+            if (!b.charging && b.percent <= BATTERY_LOW) return LIVE_LOW_BATTERY_MS
+            // Following live / at the border / beyond the red line: every 30 s. Only in the amber or red zone: every minute.
+            val fast = System.currentTimeMillis() < maxOf(prefs.liveUntil, prefs.borderLiveUntil) || isBeyond()
+            return if (fast) LIVE_INTERVAL_MS else ZONE_WATCH_INTERVAL_MS
+        }
         return intervalMinutes(b.percent, b.charging) * 60_000L
     }
 
@@ -300,7 +339,8 @@ class TrackingService : LifecycleService() {
         val now = System.currentTimeMillis()
         val offHours = !trackingOn(now)
         val ownerAsked = force && source == Source.OWNER // "Locate now" always works, even outside tracking hours
-        val borderAlertOnly = offHours && !ownerAsked && force && source == Source.BORDER && prefs.schedule.borderAlerts
+        val borderAlertOnly = offHours && !ownerAsked && force && source == Source.BORDER &&
+            prefs.schedule.borderAlertsFor(prefs.workerTracking)
         if (offHours && !ownerAsked && !borderAlertOnly) {
             HeartbeatScheduler.schedule(this, currentIntervalMs())
             return@withLock
@@ -378,6 +418,13 @@ class TrackingService : LifecycleService() {
         if (isLive() && DeviceStatus.hasInternet(this)) {
             runCatching { com.onsite.app.sync.OutboxFlusher.flush() } // live: the owner should see each point now
         }
+        // No internet: text the position to the owner so the map still updates (throttled inside).
+        runCatching {
+            com.onsite.app.sms.SmsAlertSender.sendLocationIfNoData(
+                this, fix.lat, fix.lng, battery.percent,
+                "${prefs.workerName ?: "Worker"} ${zone.name}", live = isLive(),
+            )
+        }.onFailure { L.w("location SMS failed", it) }
         SyncScheduler.requestImmediate(this)
     }
 
@@ -460,9 +507,20 @@ class TrackingService : LifecycleService() {
     }
 
     private suspend fun checkLocationToggle() {
+        if (prefs.role != Role.WORKER || !prefs.isPaired || prefs.unpairedRemotely) {
+            locationReminder.stop()
+            return
+        }
         val enabled = locations.isLocationEnabled()
+        locationReminder.update(enabled)
         if (enabled == prefs.lastLocationEnabled) return
         prefs.lastLocationEnabled = enabled
+        if (enabled) {
+            GeofenceManager.sync(this)
+            // Don't wait for the next 10-minute tick or the owner alert upload. This still
+            // respects tracking hours and the sample mutex.
+            lifecycleScope.launch { sampleIfDue(force = true) }
+        }
         AlertManager.raise(this, if (enabled) AlertType.GPS_ENABLED else AlertType.GPS_DISABLED)
     }
 
@@ -507,6 +565,8 @@ class TrackingService : LifecycleService() {
         const val BATTERY_LOW = 20
         const val BATTERY_CRITICAL = 10
         const val LIVE_INTERVAL_MS = 30_000L
+        /** Worker is in the amber (L2) or red (L3) zone: a location about every minute. */
+        const val ZONE_WATCH_INTERVAL_MS = 60_000L
         const val SOFT_INTERVAL_MS = 2 * 60_000L
         const val SOFT_MIN_DISTANCE_M = 40f
         /** Within this many metres of the site border (inside or outside) counts as "at the border". */

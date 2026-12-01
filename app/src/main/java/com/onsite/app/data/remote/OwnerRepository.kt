@@ -17,6 +17,7 @@ import com.onsite.app.data.local.AlertType
 import com.onsite.app.data.local.OnSiteDatabase
 import com.onsite.app.data.local.SiteEntity
 import com.onsite.app.data.local.WorkerEntity
+import com.onsite.app.data.local.trackingSetting
 import com.onsite.app.notifications.OwnerAlerts
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -191,6 +192,59 @@ class OwnerRepository(
             .update(mapOf("liveUntil" to now + minutes * 60_000L, "locateRequestAt" to now)).await()
     }
 
+    /**
+     * The owner's per-worker tracking switch for one or more workers. Saved on each worker's document, which
+     * that phone already watches, so it applies within seconds. Switching on also asks for a fresh location
+     * so the map is current straight away.
+     */
+    suspend fun setWorkerTracking(workerIds: List<String>, setting: com.onsite.app.schedule.WorkerTracking) {
+        if (workerIds.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val local = withContext(Dispatchers.IO) { db.workerDao().all() }.filter { it.id in workerIds }
+        if (!isDemo) {
+            val fs = FirebaseProvider.requireDb()
+            val uid = ownerId ?: return
+            val fields = buildMap<String, Any> {
+                put("tracking", setting.name)
+                put("trackingChangedAt", now)
+                if (setting != com.onsite.app.schedule.WorkerTracking.OFF) put("locateRequestAt", now)
+            }
+            // A batch holds at most 500 writes.
+            workerIds.chunked(450).forEach { chunk ->
+                fs.batch().apply { chunk.forEach { update(Paths.workers(fs, uid).document(it), fields) } }.commit().await()
+            }
+        }
+        db.workerDao().upsertAll(local.map { it.copy(tracking = setting.name, trackingChangedAt = now) })
+    }
+
+    /**
+     * A worker phone with no data texted its position (see [com.onsite.app.sms.SmsLocationCodec]): show it on the
+     * map. Only for a worker that belongs to this owner, and only if it is newer than what the map already has.
+     * The server copy is updated too (queued by Firestore if the owner is offline as well). Returns true if used.
+     */
+    suspend fun applySmsLocation(p: com.onsite.app.sms.SmsLocationCodec.Parsed): Boolean {
+        if (isDemo) return false
+        val uid = ownerId ?: return false
+        val w = withContext(Dispatchers.IO) { db.workerDao().get(p.workerId) } ?: return false
+        if (w.ownerId != uid || w.deviceUid == null) return false
+        if (p.atMs <= (w.lastUpdate ?: 0L)) return false
+        withContext(Dispatchers.IO) {
+            db.workerDao().upsert(
+                w.copy(lastLat = p.lat, lastLng = p.lng, lastUpdate = p.atMs, lastBattery = p.battery, lastAccuracyM = null, lastSmsAt = p.atMs),
+            )
+        }
+        // Not awaited on purpose: offline, Firestore keeps the write and sends it when the owner is back online.
+        runCatching {
+            FirebaseProvider.db()?.let { fs ->
+                Paths.workers(fs, uid).document(w.id).update(
+                    mapOf("lastLat" to p.lat, "lastLng" to p.lng, "lastUpdate" to p.atMs, "lastBattery" to p.battery, "lastSmsAt" to p.atMs),
+                )
+            }
+        }.onFailure { L.w("SMS location: server copy failed", it) }
+        L.i("Location by SMS applied for ${w.name}")
+        return true
+    }
+
     private val massMovement = MassMovementDetector()
 
     /** Two or more workers crossing out together is a possible escape: one red alert for the owner. */
@@ -297,17 +351,22 @@ class OwnerRepository(
         val fs = FirebaseProvider.db() ?: return
         val uid = ownerId ?: return
         val now = System.currentTimeMillis()
-        // Outside tracking hours phones are quiet on purpose: not "offline".
-        if (!prefs.schedule.isActive(now)) return
+        val schedule = prefs.schedule
+        // Outside tracking hours (or while the owner switched a worker off) phones are quiet on purpose: not
+        // "offline". Skip the server read entirely when nobody can be tracking right now.
+        val anyAlwaysOn = withContext(Dispatchers.IO) { db.workerDao().all() }
+            .any { it.trackingSetting == com.onsite.app.schedule.WorkerTracking.ON }
+        if (!schedule.isActive(now) && !anyAlwaysOn) return
         val workers = Paths.workers(fs, uid).get(Source.SERVER).await().documents
             .mapNotNull { Mappers.workerFromDoc(uid, it) }
-            .filter { it.deviceUid != null && it.lastUpdate != null }
+            .filter { it.deviceUid != null && it.lastUpdate != null && schedule.isActiveFor(it.trackingSetting, now) }
         val done = prefs.silentAlerted.toMutableSet()
         val fresh = mutableListOf<AlertEventEntity>()
         for (w in workers) {
             val last = w.lastUpdate ?: continue
             val limit = maxOf(prefs.offlineThresholdMin, (w.intervalMin ?: 10) * 3)
-            val ageMin = (now - last) / 60_000L
+            // Just switched back on by the owner: give the phone the normal time to report before calling it silent.
+            val ageMin = (now - maxOf(last, w.trackingChangedAt ?: 0L)) / 60_000L
             val key = "${w.id}:$last"
             if (ageMin < limit || key in done) continue
             fresh += AlertEventEntity(

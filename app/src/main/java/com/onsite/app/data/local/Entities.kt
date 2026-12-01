@@ -105,7 +105,16 @@ data class WorkerEntity(
     val gpsEnabled: Boolean? = null,
     val intervalMin: Int? = null,
     val appVersion: Int? = null,
+    /** The owner's per-worker switch: a [com.onsite.app.schedule.WorkerTracking] name ("AUTO", "ON", "OFF"). */
+    @androidx.room.ColumnInfo(defaultValue = "AUTO") val tracking: String = "AUTO",
+    /** When the owner last changed [tracking]: a phone just switched back on is not "offline" straight away. */
+    val trackingChangedAt: Long? = null,
+    /** Set (to the fix time) when the newest location came by SMS because the phone had no data. */
+    val lastSmsAt: Long? = null,
 )
+
+val WorkerEntity.trackingSetting: com.onsite.app.schedule.WorkerTracking
+    get() = com.onsite.app.schedule.WorkerTracking.from(tracking)
 
 /** Outbox row: one location fix, queued until the sync worker uploads it. */
 @Entity(

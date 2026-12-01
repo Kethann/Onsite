@@ -177,6 +177,14 @@ class SecurePrefs(context: Context) {
         get() = prefs.getStringSet(K_SILENT, emptySet()) ?: emptySet()
         set(v) = prefs.edit { putStringSet(K_SILENT, v.toList().takeLast(300).toSet()) }
 
+    /** Worker phone: the owner's switch for this worker (follow hours / always on / off). */
+    var workerTracking: com.onsite.app.schedule.WorkerTracking
+        get() = com.onsite.app.schedule.WorkerTracking.from(prefs.getString(K_WORKER_TRACKING, null))
+        set(v) = prefs.edit { putString(K_WORKER_TRACKING, v.name) }
+
+    /** Worker phone: is tracking on at [now] (team hours + this worker's switch)? */
+    fun trackingActive(now: Long): Boolean = schedule.isActiveFor(workerTracking, now)
+
     /** Until when the owner has asked to follow this phone live (a fix about every 30 s). */
     var liveUntil: Long
         get() = prefs.getLong(K_LIVE_UNTIL, 0L)
@@ -353,12 +361,13 @@ class SecurePrefs(context: Context) {
         private const val K_SCH_END = "sch_end"
         private const val K_SCH_TIMER = "sch_timer"
         private const val K_SCH_BORDER = "sch_border"
+        private const val K_WORKER_TRACKING = "worker_tracking"
         private const val K_DELIVERED = "delivered_alert_ids"
         private const val K_DISMISSED = "dismissed_alert_ids"
         private const val K_PENDING_STATE = "pending_state"
         private const val K_PENDING_AT = "pending_state_at"
         private const val K_PERMS_SEEN = "perms_page_seen"
-        private const val K_OWNER_PERMS_SEEN = "owner_perms_page_seen"
+        private const val K_OWNER_PERMS_SEEN = "owner_perms_page_seen_v2" // v2: the page now also asks to read location texts
         private const val K_LAST_UPDATES = "last_updates_ok"
         private const val K_LAST_BATT_EXEMPT = "last_batt_exempt"
         private const val K_DISMISSED_UPDATE = "dismissed_update"
